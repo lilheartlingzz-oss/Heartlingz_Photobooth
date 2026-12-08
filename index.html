@@ -89,6 +89,7 @@
     }
 
     .mode-btn.hidden-owner { opacity: 0.25; }
+    #ownerModeBtn { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
     main {
       flex: 1; max-width: 1080px; width: 100%;
@@ -715,7 +716,7 @@
             <div id="stickerOverlayLayer" style="position:absolute; inset:0;"></div>
           </div>
           <div style="font-size:12px; color:var(--text-muted); margin-top:10px;">
-            Live keepsake preview • ID: <strong id="liveKeepsakeId">HLZ-6MR2A</strong>
+            Live keepsake preview • ID: <strong id="liveKeepsakeId">HLZ01-12826</strong>
           </div>
         </div>
 
@@ -760,7 +761,7 @@
         <canvas id="finalStripCanvas" width="320" height="960" style="width:230px; border-radius:16px; box-shadow:0 12px 30px rgba(44,11,18,0.14);"></canvas>
 
         <div class="keepsake-code-badge">
-          Keepsake Code: <span id="finalKeepsakeCode">HLZ-6MR2A</span>
+          Keepsake Code: <span id="finalKeepsakeCode">HLZ01-12826</span>
         </div>
       </div>
 
@@ -950,6 +951,14 @@
           </div>
 
           <div id="customFramesManagerList" style="display:flex; flex-direction:column; gap:8px;"></div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>Print “Heartlingz Photobooth | Code” on Strips</label>
+              <small>Small line under the caption, e.g. HLZ01-12826 (strip no. + date)</small>
+            </div>
+            <label class="switch"><input type="checkbox" id="setShowCodeLine" onchange="saveSetting('showCodeLine', this.checked)"><span class="slider-round"></span></label>
+          </div>
 
           <div class="setting-row">
             <div class="setting-info"><label>Allow Guest Stickers & Captions</label></div>
@@ -1279,7 +1288,8 @@
       saveStrips: true,
       autoDeleteDays: 30,
       ownerPin: '1234',
-      longPressOwner: false
+      longPressOwner: false,
+      showCodeLine: true
     };
 
     // Performance: Reusable offscreen capture canvas (prevents GC stutter during motion capture)
@@ -1369,8 +1379,13 @@
       t._timer = setTimeout(() => t.classList.remove('show'), 1600);
     }
 
+    // Format: HLZ + strip number (at least 2 digits) + "-" + date as month, day, 2-digit year
+    // Example: the 1st strip on Dec 8, 2026 -> HLZ01-12826
     function generateKeepsakeId() {
-      return 'HLZ-' + Math.random().toString(36).substring(2, 7).toUpperCase();
+      const now = new Date();
+      const stripNo = String(((counters && counters.strips) || 0) + 1).padStart(2, '0');
+      const dateCode = `${now.getMonth() + 1}${now.getDate()}${String(now.getFullYear()).slice(-2)}`;
+      return `HLZ${stripNo}-${dateCode}`;
     }
 
     function applySettingsToUI() {
@@ -1414,6 +1429,7 @@
         document.getElementById('setShutter').checked = settings.shutter;
 
         document.getElementById('setAllowDecor').checked = settings.allowDecor;
+        document.getElementById('setShowCodeLine').checked = settings.showCodeLine !== false;
         document.getElementById('setAccentColor').value = settings.accentColor;
         document.getElementById('setWmSize').value = settings.wmSize;
         document.getElementById('wmSizeLabel').textContent = `Size: ${settings.wmSize}%`;
@@ -2099,15 +2115,21 @@
       ctx.textBaseline = 'middle';
 
       const footerCenterY = H - footerH / 2 - margin * 0.25;
-      if (session.captionAlign === 'left') {
-        ctx.textAlign = 'left';
-        ctx.fillText(footerText, margin + 4, footerCenterY);
-      } else if (session.captionAlign === 'right') {
-        ctx.textAlign = 'right';
-        ctx.fillText(footerText, W - margin - 4, footerCenterY);
-      } else {
-        ctx.textAlign = 'center';
-        ctx.fillText(footerText, W / 2, footerCenterY);
+      const showCode = settings.showCodeLine !== false;
+      const captionY = showCode ? footerCenterY - W * 0.03 : footerCenterY;
+      const textX = session.captionAlign === 'left' ? margin + 4 : (session.captionAlign === 'right' ? W - margin - 4 : W / 2);
+      const textAlign = session.captionAlign === 'left' ? 'left' : (session.captionAlign === 'right' ? 'right' : 'center');
+      ctx.textAlign = textAlign;
+      ctx.fillText(footerText, textX, captionY, W - margin * 2);
+
+      if (showCode) {
+        ctx.save();
+        ctx.globalAlpha = 0.8;
+        ctx.font = `600 ${Math.max(7, Math.round(W * 0.03))}px "Plus Jakarta Sans", Arial, sans-serif`;
+        ctx.textAlign = textAlign;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`HEARTLINGZ PHOTOBOOTH | ${session.id}`, textX, footerCenterY + W * 0.055, W - margin * 2);
+        ctx.restore();
       }
 
       if (settings.watermarkDataUrl) {
@@ -2133,6 +2155,7 @@
     }
 
     function finalizeSession() {
+      session.id = generateKeepsakeId(); // exact strip number + date at the moment the strip is made
       counters.strips++;
       localStorage.setItem('hlz_counters', JSON.stringify(counters));
 
@@ -2379,7 +2402,7 @@
         });
       } else if (sec === 'design') {
         Object.assign(settings, {
-          allowDecor: true, accentColor: '#651326', watermarkDataUrl: '', wmSize: 28, classicVisible: true
+          allowDecor: true, accentColor: '#651326', watermarkDataUrl: '', wmSize: 28, classicVisible: true, showCodeLine: true
         });
       } else if (sec === 'print') {
         Object.assign(settings, {
@@ -2494,15 +2517,35 @@
     }
 
     const ownerBtn = document.getElementById('ownerModeBtn');
+    let ownerHoldFired = false;
+    ownerBtn.addEventListener('contextmenu', e => e.preventDefault());
     ownerBtn.addEventListener('pointerdown', () => {
+      ownerHoldFired = false;
+      clearTimeout(ownerPressTimer);
       if (settings.longPressOwner) {
-        ownerPressTimer = setTimeout(() => openPinModal(), 2000);
+        ownerPressTimer = setTimeout(() => { ownerHoldFired = true; openPinModal(); }, 2000);
       } else {
         openPinModal();
       }
     });
-    ownerBtn.addEventListener('pointerup', () => clearTimeout(ownerPressTimer));
-    ownerBtn.addEventListener('pointerleave', () => clearTimeout(ownerPressTimer));
+    ownerBtn.addEventListener('pointerup', () => {
+      clearTimeout(ownerPressTimer);
+      if (settings.longPressOwner && !ownerHoldFired) showToast('Hold Owner mode for 2 seconds');
+    });
+    // Only a mouse leaving cancels the hold. A finger can drift and the browser may cancel the touch, so it is not cancelled on touch.
+    ownerBtn.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clearTimeout(ownerPressTimer); });
+
+    // Rescue way in (still asks for the PIN): tap the heart logo 5 times, or open the site with ?owner=1 at the end of the address
+    let brandTaps = 0, brandTapTimer = null;
+    document.querySelector('.brand-icon').addEventListener('click', () => {
+      brandTaps++;
+      clearTimeout(brandTapTimer);
+      brandTapTimer = setTimeout(() => { brandTaps = 0; }, 3000);
+      if (brandTaps >= 5) { brandTaps = 0; openPinModal(); }
+    });
+    if (new URLSearchParams(location.search).get('owner') === '1') {
+      window.addEventListener('load', () => openPinModal());
+    }
 
     function openPinModal() {
       pinBuffer = '';
