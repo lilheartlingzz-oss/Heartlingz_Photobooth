@@ -196,15 +196,15 @@
     }
 
     .mini-strip-graphic {
-      width: 84px; background: #FFFFFF;
+      width: 84px; height: 220px; background: #FFFFFF;
       border: 1px solid #D8CFC6; border-radius: 2px;
       padding: 6px 6px 10px; display: flex; flex-direction: column;
-      gap: 4px; position: relative;
+      gap: 4px; position: relative; overflow: hidden;
       box-shadow: inset 0 0 0 2px #FFFFFF, inset 0 0 0 2.5px #E5DDD5, 0 4px 12px rgba(0,0,0,0.06);
     }
 
     .mini-slot {
-      height: 28px; border-radius: 0px;
+      flex: 1; min-height: 24px; border-radius: 0px;
       background: linear-gradient(135deg, #E5CEA4 0%, #D9B79C 100%);
     }
 
@@ -1397,11 +1397,13 @@
       showCodeLine: true
     };
 
-    // Performance: Reusable offscreen capture canvas (prevents GC stutter during motion capture)
+    // High-clarity capture canvas (960x720) for sharp photos & smooth motion frames
     const grabCanvas = document.createElement('canvas');
-    grabCanvas.width = 360;
-    grabCanvas.height = 270;
+    grabCanvas.width = 960;
+    grabCanvas.height = 720;
     const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: false });
+    grabCtx.imageSmoothingEnabled = true;
+    grabCtx.imageSmoothingQuality = 'high';
 
     let settings = loadSettings();
     let counters = { strips: 0, prints: 0, gcash: 0, maya: 0, cash: 0, ...JSON.parse(localStorage.getItem('hlz_counters') || '{}') };
@@ -1999,7 +2001,7 @@
         }
 
         const customOverlayHtml = frame.customUrl
-          ? `<img src="${frame.customUrl}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:fill; pointer-events:none;">`
+          ? `<img src="${frame.customUrl}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none;">`
           : '';
 
         card.innerHTML = `
@@ -2157,7 +2159,7 @@
       const burstSampler = setInterval(() => {
         const remaining = endTime - Date.now();
         if (remaining <= motionWindowMs && remaining > 80 && recordedBurst.length < 8) {
-          recordedBurst.push(grabCurrentVideoFrame(0.62));
+          recordedBurst.push(grabCurrentVideoFrame(0.84));
         }
       }, 250);
 
@@ -2173,7 +2175,7 @@
       triggerScreenFlash();
       playShutterSound();
 
-      const stillShot = grabCurrentVideoFrame(0.88);
+      const stillShot = grabCurrentVideoFrame(0.95);
       recordedBurst.push(stillShot);
 
       // Pre-decode all frames into cache right away so playback never stutters
@@ -2473,10 +2475,24 @@
         ctx.restore();
       }
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       const customFrame = settings.customFrames.find(f => f.id === session.selectedFrameId);
       if (customFrame && customFrame.dataUrl) {
         const frameImg = getCachedImage(customFrame.dataUrl);
-        if (frameImg) ctx.drawImage(frameImg, 0, 0, W, H);
+        if (frameImg && frameImg.width && frameImg.height) {
+          const fRatio = frameImg.width / frameImg.height;
+          const cRatio = W / H;
+          // If PNG frame aspect ratio is close to strip ratio, fill full strip; if very different, fit without squishing
+          if (Math.abs(fRatio - cRatio) / cRatio < 0.28) {
+            ctx.drawImage(frameImg, 0, 0, W, H);
+          } else {
+            const scale = Math.min(W / frameImg.width, H / frameImg.height);
+            const fw = frameImg.width * scale;
+            const fh = frameImg.height * scale;
+            ctx.drawImage(frameImg, (W - fw) / 2, (H - fh) / 2, fw, fh);
+          }
+        }
       }
 
       const footerText = (session.caption && session.caption.trim()) ? session.caption.trim() : 'A lovely day...';
@@ -2533,7 +2549,7 @@
       stillCanvas.width = 320;
       stillCanvas.height = 960;
       renderCompositeStrip(stillCanvas, session.photos, true, true);
-      const stillUrl = stillCanvas.toDataURL('image/jpeg', 0.85);
+      const stillUrl = stillCanvas.toDataURL('image/jpeg', 0.94);
 
       if (settings.saveStrips) {
         savedKeepsakes.unshift({
@@ -2588,8 +2604,8 @@
 
     function downloadStillPng() {
       const canvas = document.createElement('canvas');
-      canvas.width = 600;
-      canvas.height = 1800;
+      canvas.width = 900;
+      canvas.height = 2700;
       renderCompositeStrip(canvas, session.photos, true, true);
       const a = document.createElement('a');
       a.download = `${session.id}-Photostrip.png`;
@@ -2600,17 +2616,18 @@
     async function downloadLivePhotostrip() {
       showToast('Rendering Live Photostrip...');
       const canvas = document.createElement('canvas');
-      canvas.width = 320;
-      canvas.height = 960;
+      canvas.width = 600;
+      canvas.height = 1800;
 
       const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
-      const stream = canvas.captureStream(8);
-      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const stream = canvas.captureStream(15);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4500000 });
       const chunks = [];
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
       recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'video/webm' });
+        const blob = new Blob(chunks, { type: mimeType });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -2628,7 +2645,7 @@
             slice[s] = (burst && burst.length) ? burst[f % burst.length] : session.photos[s];
           }
           renderCompositeStrip(canvas, slice, true, true);
-          await new Promise(r => setTimeout(r, 240));
+          await new Promise(r => setTimeout(r, 180));
         }
       }
       recorder.stop();
@@ -2636,8 +2653,8 @@
 
     function printPhotostrip() {
       const canvas = document.createElement('canvas');
-      canvas.width = 600;
-      canvas.height = 1800;
+      canvas.width = 900;
+      canvas.height = 2700;
       renderCompositeStrip(canvas, session.photos, true, true);
 
       document.getElementById('printImageTarget').src = canvas.toDataURL('image/png');
@@ -2669,20 +2686,37 @@
     }
 
     function uploadCustomPngFrame(event) {
-      const file = event.target.files[0];
+      const file = event.target.files && event.target.files[0];
       if (!file) return;
+      const defaultName = file.name.replace(/\.png$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 26) || 'Custom Frame';
+      const customName = prompt('Enter a name for this PNG frame:', defaultName);
+      if (customName === null) {
+        event.target.value = '';
+        return;
+      }
+      const finalName = (customName.trim() || defaultName).slice(0, 28);
       const reader = new FileReader();
       reader.onload = e => {
-        const frameName = file.name.replace(/\.png$/i, '').slice(0, 22) || 'Custom PNG Frame';
         settings.customFrames.push({
           id: 'cf_' + Date.now(),
-          name: frameName,
+          name: finalName,
           dataUrl: e.target.result,
           visible: true
         });
+        event.target.value = '';
         saveSettingsToStorage(true);
       };
       reader.readAsDataURL(file);
+    }
+
+    function renameCustomFrame(idx) {
+      const cf = settings.customFrames[idx];
+      if (!cf) return;
+      const updated = prompt('Rename PNG frame:', cf.name);
+      if (updated && updated.trim()) {
+        cf.name = updated.trim().slice(0, 28);
+        saveSettingsToStorage(true);
+      }
     }
 
     function renderCustomFramesManager() {
@@ -2706,7 +2740,8 @@
             <img src="${cf.dataUrl}" style="width:28px; height:42px; object-fit:contain; background:#EEE; border-radius:4px;">
             <div class="setting-info"><label>${cf.name}</label><small>Custom PNG Overlay</small></div>
           </div>
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button class="reset-link" onclick="renameCustomFrame(${idx})">Rename</button>
             <label class="switch"><input type="checkbox" ${cf.visible ? 'checked' : ''} onchange="toggleCustomFrame(${idx}, this.checked)"><span class="slider-round"></span></label>
             <button class="reset-link" onclick="deleteCustomFrame(${idx})">✕</button>
           </div>
