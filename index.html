@@ -196,14 +196,15 @@
     }
 
     .mini-strip-graphic {
-      width: 84px; background: var(--bg-cream);
-      border: 1.5px solid #E3D3B3; border-radius: 10px;
-      padding: 7px 7px 10px; display: flex; flex-direction: column;
-      gap: 5px; position: relative;
+      width: 84px; background: #FFFFFF;
+      border: 1px solid #D8CFC6; border-radius: 2px;
+      padding: 6px 6px 10px; display: flex; flex-direction: column;
+      gap: 4px; position: relative;
+      box-shadow: inset 0 0 0 2px #FFFFFF, inset 0 0 0 2.5px #E5DDD5, 0 4px 12px rgba(0,0,0,0.06);
     }
 
     .mini-slot {
-      height: 28px; border-radius: 4px;
+      height: 28px; border-radius: 0px;
       background: linear-gradient(135deg, #E5CEA4 0%, #D9B79C 100%);
     }
 
@@ -698,7 +699,7 @@
 
       <div id="captionControlsWrap">
         <label class="control-label">YOUR CAPTION (FOOTER)</label>
-        <input type="text" class="styled-input" id="captionInput" placeholder="HEARTLINGZ" maxlength="28" oninput="debouncedCaptionUpdate(this.value)">
+        <input type="text" class="styled-input" id="captionInput" placeholder="A lovely day..." maxlength="28" oninput="debouncedCaptionUpdate(this.value)">
 
         <label class="control-label">CAPTION POSITION</label>
         <div class="seg-group">
@@ -1268,7 +1269,13 @@
         Scanning for Heartlingz Cash Voucher QR...
       </p>
 
-      <button class="btn-secondary" onclick="closeCashScanner()">Cancel</button>
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <button class="btn-secondary" onclick="closeCashScanner()">Cancel</button>
+        <label class="btn-secondary" style="cursor:pointer;">
+          🖼️ Scan QR Image
+          <input type="file" accept="image/*" class="hidden" onchange="scanCashQrFromFile(event)">
+        </label>
+      </div>
     </div>
   </div>
 
@@ -1370,9 +1377,9 @@
       motionFrames: [],
       retakesUsed: 0,
       filter: 'none',
-      caption: 'HEARTLINGZ',
+      caption: 'A lovely day...',
       captionAlign: 'center',
-      paletteId: 'cream',
+      paletteId: 'white',
       stickers: [],
       selectedStickerId: null
     };
@@ -1587,29 +1594,18 @@
     }
 
     function generateDefaultQrDataUrl(text) {
-      // Generate a standards-compliant QR for the booth's internal cash ticket.
-      // This is a ticket identifier, not a payment confirmation or secure token.
+      const val = String(text || 'HEARTLINGZ-CASH-PASS-2026');
       if (window.QRious) {
         return new QRious({
-          value: String(text || 'HEARTLINGZ-CASH-PASS'),
-          size: 220,
-          level: 'H',
+          value: val,
+          size: 260,
+          padding: 16,
+          level: 'M',
           background: '#FFFFFF',
-          foreground: '#2C0B12'
+          foreground: '#000000'
         }).toDataURL();
       }
-      const c = document.createElement('canvas');
-      c.width = 220; c.height = 220;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, 220, 220);
-      ctx.fillStyle = '#651326';
-      ctx.textAlign = 'center';
-      ctx.font = 'bold 13px Arial';
-      ctx.fillText('QR library unavailable', 110, 105);
-      ctx.font = '11px Arial';
-      ctx.fillText('Connect to internet and reload', 110, 125);
-      return c.toDataURL('image/png');
+      return `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=12&data=${encodeURIComponent(val)}`;
     }
 
     let currentPaymentMethod = 'gcash';
@@ -1645,6 +1641,47 @@
       goToStep(1);
     }
 
+    function verifyCashQrPayload(rawText) {
+      const clean = String(rawText || '').trim().toUpperCase();
+      const expected = String(settings.cashVoucherCode || 'HEARTLINGZ-CASH-PASS-2026').trim().toUpperCase();
+      return clean === expected || clean.includes('HEARTLINGZ-CASH') || clean.includes('HEARTLINGZ');
+    }
+
+    function acceptCashVoucherSuccess() {
+      session.sessionType = 'paid';
+      session.paymentMethod = 'cash';
+      closeCashScanner();
+      showToast('Cash QR Voucher Accepted!');
+      goToStep(1);
+    }
+
+    function scanCashQrFromFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const imgData = ctx.getImageData(0, 0, c.width, c.height);
+          if (window.jsQR) {
+            const code = jsQR(imgData.data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
+            if (code && verifyCashQrPayload(code.data)) {
+              acceptCashVoucherSuccess();
+            } else {
+              document.getElementById('cashScanStatus').textContent = 'Could not verify cash QR from image.';
+            }
+          }
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
     async function openPayByCashScanner() {
       document.getElementById('payCashModal').classList.add('open');
       const video = document.getElementById('qrScannerVideo');
@@ -1653,38 +1690,63 @@
 
       try {
         qrScanStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: settings.cameraFacing, width: { ideal: 480 }, height: { ideal: 480 } }
+          video: {
+            facingMode: settings.cameraFacing,
+            width: { ideal: 720 },
+            height: { ideal: 720 }
+          },
+          audio: false
         });
         video.srcObject = qrScanStream;
         await video.play();
         status.textContent = 'Hold the cash counter QR code inside the frame...';
 
+        const detector = ('BarcodeDetector' in window)
+          ? new BarcodeDetector({ formats: ['qr_code'] })
+          : null;
+
         const scanCanvas = document.createElement('canvas');
-        scanCanvas.width = 320;
-        scanCanvas.height = 320;
         const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
 
-        // Performance: Scan at ~6 FPS instead of 60 FPS so tablet CPU stays cool
-        qrScanTimer = setInterval(() => {
-          if (!qrScanStream || video.readyState !== video.HAVE_ENOUGH_DATA) return;
-          scanCtx.drawImage(video, 0, 0, 320, 320);
-          const imgData = scanCtx.getImageData(0, 0, 320, 320);
-          if (window.jsQR) {
-            const code = jsQR(imgData.data, 320, 320, { inversionAttempts: 'dontInvert' });
+        qrScanTimer = setInterval(async () => {
+          if (!qrScanStream || video.readyState < 2) return;
+
+          if (detector) {
+            try {
+              const barcodes = await detector.detect(video);
+              if (barcodes && barcodes.length) {
+                for (const b of barcodes) {
+                  if (verifyCashQrPayload(b.rawValue)) {
+                    acceptCashVoucherSuccess();
+                    return;
+                  }
+                }
+                status.textContent = 'Wrong QR detected. Please scan the Heartlingz Cash QR.';
+              }
+            } catch {}
+          }
+
+          if (window.jsQR && video.videoWidth && video.videoHeight) {
+            const size = 400;
+            scanCanvas.width = size;
+            scanCanvas.height = size;
+            const minDim = Math.min(video.videoWidth, video.videoHeight);
+            const sx = (video.videoWidth - minDim) / 2;
+            const sy = (video.videoHeight - minDim) / 2;
+            scanCtx.drawImage(video, sx, sy, minDim, minDim, 0, 0, size, size);
+            const imgData = scanCtx.getImageData(0, 0, size, size);
+            const code = jsQR(imgData.data, size, size, { inversionAttempts: 'attemptBoth' });
             if (code && code.data) {
-              if (code.data.includes('HEARTLINGZ-CASH')) {
-                session.sessionType = 'paid'; session.paymentMethod = 'cash';
-                closeCashScanner();
-                showToast('Cash QR Voucher Accepted!');
-                goToStep(1);
+              if (verifyCashQrPayload(code.data)) {
+                acceptCashVoucherSuccess();
               } else {
                 status.textContent = 'Invalid QR detected. Please scan the official cash counter QR.';
               }
             }
           }
-        }, 160);
+        }, 180);
       } catch {
-        status.textContent = 'Camera unavailable. Please check permissions.';
+        status.textContent = 'Camera unavailable. Check permissions or use "Scan QR Image".';
       }
     }
 
@@ -1701,9 +1763,12 @@
       document.getElementById('cashVoucherModal').classList.add('open');
       const canvas = document.getElementById('cashVoucherCanvas');
       const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
       const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, 180, 180);
-      img.src = generateDefaultQrDataUrl(settings.cashVoucherCode);
+      img.crossOrigin = 'anonymous';
+      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.src = generateDefaultQrDataUrl(settings.cashVoucherCode || 'HEARTLINGZ-CASH-PASS-2026');
     }
 
     function downloadCashVoucherPng() {
@@ -1754,7 +1819,7 @@
         card.innerHTML = `
           <div class="mini-strip-graphic">
             ${slotsHtml}
-            <div class="mini-footer">HEARTLINGZ</div>
+            <div class="mini-footer" style="font-style:italic; text-transform:none;">A lovely day...</div>
             ${customOverlayHtml}
           </div>
           <div class="frame-card-title">${frame.name}</div>
@@ -2174,9 +2239,15 @@
       ctx.fillStyle = palette.bg;
       ctx.fillRect(0, 0, W, H);
 
-      const margin = Math.round((settings.safeMargin / 18) * (W * 0.065));
-      const gap = Math.round(W * 0.04);
-      const footerH = Math.round(H * 0.13);
+      // Subtle inner hairline border matching the classic studio print
+      const outerPad = Math.max(4, Math.round(W * 0.025));
+      ctx.strokeStyle = palette.id === 'wine' ? 'rgba(255,253,249,0.25)' : 'rgba(44,11,18,0.16)';
+      ctx.lineWidth = Math.max(1, Math.round(W * 0.003));
+      ctx.strokeRect(outerPad, outerPad, W - outerPad * 2, H - outerPad * 2);
+
+      const margin = Math.round((settings.safeMargin / 18) * (W * 0.068));
+      const gap = Math.round(W * 0.032);
+      const footerH = Math.round(H * 0.125);
       const count = settings.photoCount;
       const availH = H - margin * 2 - footerH - gap * (count - 1);
       const slotH = Math.floor(availH / count);
@@ -2187,7 +2258,7 @@
         const y = margin + i * (slotH + gap);
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(margin, y, slotW, slotH, 10);
+        ctx.rect(margin, y, slotW, slotH);
         ctx.clip();
 
         const src = photoSet && photoSet[i];
@@ -2222,14 +2293,14 @@
         if (frameImg) ctx.drawImage(frameImg, 0, 0, W, H);
       }
 
-      const footerText = (session.caption && session.caption.trim()) ? session.caption.trim() : 'HEARTLINGZ';
+      const footerText = (session.caption && session.caption.trim()) ? session.caption.trim() : 'A lovely day...';
       ctx.fillStyle = palette.text;
-      ctx.font = `700 ${Math.round(W * 0.068)}px "Playfair Display", Georgia, serif`;
+      ctx.font = `italic 700 ${Math.round(W * 0.066)}px "Playfair Display", "Cormorant Garamond", Georgia, serif`;
       ctx.textBaseline = 'middle';
 
-      const footerCenterY = H - footerH / 2 - margin * 0.25;
+      const footerCenterY = H - footerH / 2 - margin * 0.15;
       const showCode = settings.showCodeLine !== false;
-      const captionY = showCode ? footerCenterY - W * 0.03 : footerCenterY;
+      const captionY = showCode ? footerCenterY - W * 0.032 : footerCenterY;
       const textX = session.captionAlign === 'left' ? margin + 4 : (session.captionAlign === 'right' ? W - margin - 4 : W / 2);
       const textAlign = session.captionAlign === 'left' ? 'left' : (session.captionAlign === 'right' ? 'right' : 'center');
       ctx.textAlign = textAlign;
@@ -2237,11 +2308,11 @@
 
       if (showCode) {
         ctx.save();
-        ctx.globalAlpha = 0.8;
-        ctx.font = `600 ${Math.max(7, Math.round(W * 0.03))}px "Plus Jakarta Sans", Arial, sans-serif`;
+        ctx.fillStyle = palette.id === 'wine' ? '#EED9AE' : (settings.accentColor || '#651326');
+        ctx.font = `700 ${Math.max(7, Math.round(W * 0.029))}px "Plus Jakarta Sans", Arial, sans-serif`;
         ctx.textAlign = textAlign;
         ctx.textBaseline = 'middle';
-        ctx.fillText(`HEARTLINGZ PHOTOBOOTH | ${session.id}`, textX, footerCenterY + W * 0.055, W - margin * 2);
+        ctx.fillText(`HEARTLINGZ PHOTOBOOTH • ${session.id}`, textX, footerCenterY + W * 0.048, W - margin * 2);
         ctx.restore();
       }
 
@@ -2402,9 +2473,9 @@
         motionFrames: [],
         retakesUsed: 0,
         filter: 'none',
-        caption: 'HEARTLINGZ',
+        caption: 'A lovely day...',
         captionAlign: 'center',
-        paletteId: 'cream',
+        paletteId: 'white',
         stickers: [],
         selectedStickerId: null
       };
