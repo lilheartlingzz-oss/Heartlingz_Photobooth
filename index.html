@@ -13,6 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
   <style>
     :root {
       --bg-cream: #F5ECD9;
@@ -850,6 +851,22 @@
 
           <div class="setting-row">
             <div class="setting-info">
+              <label>Receipt Scanner Expected Amount (₱)</label>
+              <small>Exact peso amount checked on GCash/Maya receipts (e.g. 99 or 150)</small>
+            </div>
+            <input type="text" class="styled-input" style="max-width:120px; padding:8px 12px;" id="setReceiptAmount" placeholder="99" onchange="saveSetting('receiptExpectedAmount', this.value)">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>Receiver Name / Mobile Keyword</label>
+              <small>Optional name or last 4 digits checked on receipt (e.g. HEARTLINGZ or 4821)</small>
+            </div>
+            <input type="text" class="styled-input" style="max-width:160px; padding:8px 12px;" id="setReceiptReceiver" placeholder="Optional" onchange="saveSetting('receiptReceiverMatch', this.value)">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
               <label>Payment QR Image (GCash / Maya / Bank)</label>
               <small>Shown when guest taps "Pay by QR"</small>
             </div>
@@ -1197,7 +1214,7 @@
         <input type="file" accept="image/*" class="styled-input" onchange="uploadPaymentQrFor('gcash',event)">
         <label class="control-label">MAYA QR IMAGE</label>
         <input type="file" accept="image/*" class="styled-input" onchange="uploadPaymentQrFor('maya',event)">
-        <p style="font-size:12px;color:var(--text-muted);line-height:1.5;">The app displays your uploaded QR but does not automatically verify transfers. The attendant must confirm each payment in the payment app.</p>
+        <p style="font-size:12px;color:var(--text-muted);line-height:1.5;">Displays your uploaded QR code for guests to scan; confirm the transfer on your phone before tapping start.</p>
       </div>
     </div>
     <div class="settings-card" style="margin-top:16px;">
@@ -1233,22 +1250,45 @@
 
   <!-- PAY BY QR MODAL -->
   <div class="modal-backdrop" id="payQrModal">
-    <div class="modal-card">
+    <div class="modal-card" style="max-width:460px;">
       <div class="step-kicker">DIGITAL PAYMENT</div>
-      <h2 class="step-title" style="font-size:28px;">Scan to Pay</h2>
-      <p class="step-subtitle" id="qrModalPriceText">Scan the QR code below to unlock your session.</p>
+      <h2 class="step-title" style="font-size:28px;" id="qrModalHeaderTitle">Scan to Pay</h2>
+      <p class="step-subtitle" id="qrModalPriceText">Scan the QR code below, then scan your payment receipt.</p>
 
-      <div style="background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:20px; padding:18px; margin:18px auto; width:220px; height:220px; display:flex; align-items:center; justify-content:center;">
-        <img id="paymentQrDisplayImg" alt="Payment QR" style="max-width:100%; max-height:100%; border-radius:10px;">
+      <div id="qrCodeStepView">
+        <div style="background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:20px; padding:18px; margin:16px auto; width:210px; height:210px; display:flex; align-items:center; justify-content:center;">
+          <img id="paymentQrDisplayImg" alt="Payment QR" style="max-width:100%; max-height:100%; border-radius:10px;">
+        </div>
+
+        <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;" id="qrStatusText">
+          Once paid, tap "Scan Receipt" below to verify your confirmation screen automatically.
+        </p>
+
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn-secondary" onclick="closePayQrModal()">Cancel</button>
+          <button class="btn-gold" onclick="startReceiptCameraScanner()">📷 Scan Receipt</button>
+          <button class="btn-primary" onclick="confirmPaymentSuccess()">Attendant • Start →</button>
+        </div>
       </div>
 
-      <p style="font-size:12px; color:var(--text-muted); margin-bottom:16px;" id="qrStatusText">
-        Payment is confirmed by the booth attendant, not automatically by this offline app.
-      </p>
+      <div id="receiptScannerStepView" class="hidden">
+        <div style="position:relative; width:260px; height:300px; margin:14px auto; border-radius:20px; overflow:hidden; background:#2C0B12;">
+          <video id="receiptScannerVideo" autoplay playsinline muted style="width:100%; height:100%; object-fit:cover;"></video>
+          <div style="position:absolute; inset:18px 24px; border:2px dashed #FFFDF9; border-radius:16px; pointer-events:none;"></div>
+        </div>
 
-      <div style="display:flex; gap:10px; justify-content:center;">
-        <button class="btn-secondary" onclick="closeModal('payQrModal')">Cancel</button>
-        <button class="btn-primary" onclick="confirmPaymentSuccess()">Attendant confirmed • Start →</button>
+        <p id="receiptScanStatus" style="font-size:12px; color:var(--accent); font-weight:600; margin-bottom:14px; min-height:32px;">
+          Hold your GCash or Maya confirmation screen steady inside the guide...
+        </p>
+
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn-secondary" style="padding:10px 16px; font-size:13px;" onclick="stopReceiptCameraScanner(true)">← Back to QR</button>
+          <button class="btn-primary" style="padding:10px 18px; font-size:13px;" id="captureReceiptNowBtn" onclick="captureAndVerifyReceiptNow()">Verify Now</button>
+          <label class="btn-gold" style="padding:10px 16px; font-size:13px; cursor:pointer;">
+            🖼️ Upload Screenshot
+            <input type="file" accept="image/*" class="hidden" onchange="verifyReceiptFromFile(event)">
+          </label>
+        </div>
       </div>
     </div>
   </div>
@@ -1318,6 +1358,8 @@
       eventDate: new Date().toISOString().split('T')[0],
       paidMode: true,
       priceLabel: 'Session Rate: ₱150 • 2 Strips',
+      receiptExpectedAmount: '99',
+      receiptReceiverMatch: '',
       paymentQrDataUrl: '',
       gcashQrDataUrl: '',
       mayaQrDataUrl: '',
@@ -1491,6 +1533,8 @@
         document.getElementById('setEventDate').value = settings.eventDate;
         document.getElementById('setPaidMode').checked = mode !== 'free';
         document.getElementById('setPriceLabel').value = settings.priceLabel;
+        document.getElementById('setReceiptAmount').value = settings.receiptExpectedAmount || '';
+        document.getElementById('setReceiptReceiver').value = settings.receiptReceiverMatch || '';
         document.getElementById('setIdleSeconds').value = settings.idleSeconds;
         document.getElementById('idleValLabel').textContent = `${settings.idleSeconds} seconds`;
 
@@ -1609,36 +1653,206 @@
     }
 
     let currentPaymentMethod = 'gcash';
+    let receiptScanStream = null;
+    let receiptScanInterval = null;
+    let isScanningReceipt = false;
+    let usedReceiptRefs = JSON.parse(localStorage.getItem('hlz_used_receipts') || '[]');
+
     function openPayByQrModal(method = 'gcash') {
       currentPaymentMethod = method;
       session.paymentMethod = method;
+      stopReceiptCameraScanner(false);
+      document.getElementById('qrCodeStepView').classList.remove('hidden');
+      document.getElementById('receiptScannerStepView').classList.add('hidden');
+      document.getElementById('qrModalHeaderTitle').textContent = 'Scan to Pay';
+
       const img = document.getElementById('paymentQrDisplayImg');
       const status = document.getElementById('qrStatusText');
       const qrData = method === 'maya' ? (settings.mayaQrDataUrl || '') : (settings.gcashQrDataUrl || settings.paymentQrDataUrl || '');
       if (qrData) {
         img.src = qrData;
         img.classList.remove('hidden');
-        status.textContent = 'After paying, ask the booth attendant to confirm the transaction. This app does not automatically verify GCash or Maya payments.';
+        status.textContent = 'Once paid, tap "Scan Receipt" below to verify your confirmation screen.';
       } else {
         img.removeAttribute('src');
         img.classList.add('hidden');
-        status.textContent = `${method.toUpperCase()} QR is not configured yet. Ask the booth attendant to upload the real ${method.toUpperCase()} QR in Owner Mode.`;
+        status.textContent = `${method.toUpperCase()} QR is not configured yet. Ask the booth attendant to upload the ${method.toUpperCase()} QR in Owner Mode.`;
       }
       document.getElementById('qrModalPriceText').textContent = `${settings.priceLabel} — Scan the ${method.toUpperCase()} studio payment QR.`;
       document.getElementById('payQrModal').classList.add('open');
     }
 
-    function confirmPaymentSuccess() {
+    function closePayQrModal() {
+      stopReceiptCameraScanner(false);
+      closeModal('payQrModal');
+    }
+
+    function confirmPaymentSuccess(verifiedRef = '') {
       const qrData = currentPaymentMethod === 'maya' ? settings.mayaQrDataUrl : (settings.gcashQrDataUrl || settings.paymentQrDataUrl);
-      if (!qrData) {
+      if (!qrData && !verifiedRef) {
         showToast('Payment QR is not configured. Ask the attendant.');
         return;
       }
-      closeModal('payQrModal');
+      if (verifiedRef) {
+        usedReceiptRefs.unshift(verifiedRef);
+        usedReceiptRefs = usedReceiptRefs.slice(0, 200);
+        localStorage.setItem('hlz_used_receipts', JSON.stringify(usedReceiptRefs));
+      }
+      closePayQrModal();
       session.sessionType = 'paid';
       session.paymentMethod = currentPaymentMethod;
-      showToast(`${currentPaymentMethod.toUpperCase()} payment confirmed by attendant`);
+      showToast(verifiedRef ? `${currentPaymentMethod.toUpperCase()} receipt verified!` : `${currentPaymentMethod.toUpperCase()} payment confirmed`);
       goToStep(1);
+    }
+
+    async function startReceiptCameraScanner() {
+      document.getElementById('qrCodeStepView').classList.add('hidden');
+      document.getElementById('receiptScannerStepView').classList.remove('hidden');
+      document.getElementById('qrModalHeaderTitle').textContent = 'Scan Payment Receipt';
+      const video = document.getElementById('receiptScannerVideo');
+      const status = document.getElementById('receiptScanStatus');
+      status.textContent = 'Starting camera... Hold your receipt screen steady.';
+
+      try {
+        receiptScanStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: settings.cameraFacing, width: { ideal: 960 }, height: { ideal: 1280 } },
+          audio: false
+        });
+        video.srcObject = receiptScanStream;
+        await video.play();
+        status.textContent = 'Hold your GCash or Maya confirmation screen inside the guide...';
+
+        // Auto-scan every 2.2 seconds while camera is open
+        clearInterval(receiptScanInterval);
+        receiptScanInterval = setInterval(() => {
+          if (!isScanningReceipt && receiptScanStream && video.readyState >= 2) {
+            runReceiptOcrOnSource(video, true);
+          }
+        }, 2200);
+      } catch {
+        status.textContent = 'Camera unavailable. Tap "Upload Screenshot" to verify your receipt image.';
+      }
+    }
+
+    function stopReceiptCameraScanner(returnToQr = true) {
+      clearInterval(receiptScanInterval);
+      isScanningReceipt = false;
+      if (receiptScanStream) {
+        receiptScanStream.getTracks().forEach(t => t.stop());
+        receiptScanStream = null;
+      }
+      if (returnToQr) {
+        document.getElementById('receiptScannerStepView').classList.add('hidden');
+        document.getElementById('qrCodeStepView').classList.remove('hidden');
+        document.getElementById('qrModalHeaderTitle').textContent = 'Scan to Pay';
+      }
+    }
+
+    function captureAndVerifyReceiptNow() {
+      const video = document.getElementById('receiptScannerVideo');
+      if (!receiptScanStream || video.readyState < 2) {
+        showToast('Camera not ready — use Upload Screenshot instead');
+        return;
+      }
+      runReceiptOcrOnSource(video, false);
+    }
+
+    function verifyReceiptFromFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = new Image();
+        img.onload = () => runReceiptOcrOnSource(img, false);
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function evaluateReceiptText(rawText) {
+      const text = String(rawText || '').replace(/\s+/g, ' ').trim();
+      const upper = text.toUpperCase();
+
+      // 1. Check confirmation keywords from GCash or Maya
+      const successKeywords = [
+        'SUCCESSFULLY SENT', 'EXPRESS SEND', 'PAYMENT SUCCESSFUL',
+        'TRANSFER SUCCESSFUL', 'PAID VIA', 'SENT MONEY', 'TRANSACTION RECEIPT',
+        'REF NO', 'REFERENCE ID', 'REFERENCE NO', 'GCASH', 'MAYA'
+      ];
+      const keywordMatches = successKeywords.filter(k => upper.includes(k)).length;
+      if (keywordMatches < 2) {
+        return { ok: false, reason: 'Could not read confirmation details. Hold closer and steady.' };
+      }
+
+      // 2. Check expected peso amount if configured in Owner Mode (e.g. "99" matches "99.00" or "PHP 99" or "₱99")
+      const expectedAmt = String(settings.receiptExpectedAmount || '').replace(/[^0-9.]/g, '');
+      if (expectedAmt) {
+        const amtNum = parseFloat(expectedAmt);
+        const amtVariants = [
+          String(amtNum),
+          amtNum.toFixed(2),
+          amtNum.toLocaleString('en-US'),
+          amtNum.toLocaleString('en-US', { minimumFractionDigits: 2 })
+        ];
+        const amountFound = amtVariants.some(v => upper.includes(v));
+        if (!amountFound) {
+          return { ok: false, reason: `Expected amount ₱${amtNum.toFixed(2)} not detected on receipt.` };
+        }
+      }
+
+      // 3. Check optional receiver name or last 4 digits if set in Owner Mode
+      const receiverKeyword = String(settings.receiptReceiverMatch || '').trim().toUpperCase();
+      if (receiverKeyword && !upper.includes(receiverKeyword)) {
+        return { ok: false, reason: `Receiver "${receiverKeyword}" not matched on receipt.` };
+      }
+
+      // 4. Extract Reference Number to prevent reusing the same screenshot twice
+      const refMatch = upper.match(/(?:REF(?:ERENCE)?\s*(?:NO|ID|#)?[.:\s-]*)([A-Z0-9]{8,20})/) ||
+                       upper.match(/\b(\d{4}\s?\d{3}\s?\d{6})\b/) ||
+                       upper.match(/\b([A-Z0-9]{10,16})\b/);
+      const refCode = refMatch ? refMatch[1].replace(/\s+/g, '') : '';
+
+      if (refCode && usedReceiptRefs.includes(refCode)) {
+        return { ok: false, reason: `Receipt Ref #${refCode} was already used for a session.` };
+      }
+
+      return { ok: true, refCode: refCode || ('VERIFIED-' + Date.now()) };
+    }
+
+    async function runReceiptOcrOnSource(sourceEl, isAutoLoop) {
+      if (!window.Tesseract) {
+        document.getElementById('receiptScanStatus').textContent = 'Scanner engine loading... Please wait 2 seconds and try again.';
+        return;
+      }
+      isScanningReceipt = true;
+      const status = document.getElementById('receiptScanStatus');
+      if (!isAutoLoop) status.textContent = 'Reading receipt text...';
+
+      try {
+        const canvas = document.createElement('canvas');
+        const srcW = sourceEl.videoWidth || sourceEl.naturalWidth || sourceEl.width;
+        const srcH = sourceEl.videoHeight || sourceEl.naturalHeight || sourceEl.height;
+        const scale = Math.min(1, 900 / Math.max(srcW, srcH));
+        canvas.width = Math.round(srcW * scale);
+        canvas.height = Math.round(srcH * scale);
+        const ctx = canvas.getContext('2d');
+        // High-contrast grayscale preprocessing for crisp OCR on phone screens
+        ctx.filter = 'grayscale(1) contrast(1.35)';
+        ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
+
+        const result = await Tesseract.recognize(canvas, 'eng');
+        const verdict = evaluateReceiptText(result && result.data && result.data.text);
+
+        if (verdict.ok) {
+          confirmPaymentSuccess(verdict.refCode);
+        } else if (!isAutoLoop) {
+          status.textContent = verdict.reason;
+        }
+      } catch {
+        if (!isAutoLoop) status.textContent = 'Could not read image. Try brighter lighting or upload screenshot.';
+      } finally {
+        isScanningReceipt = false;
+      }
     }
 
     function verifyCashQrPayload(rawText) {
