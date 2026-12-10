@@ -1462,21 +1462,132 @@
       }
     }
 
+    // --- IndexedDB Persistence for Large Assets (Custom PNG Frames, QRs, Keepsakes, Settings) ---
+    const HLZ_DB_NAME = 'HeartlingzBoothDB';
+    const HLZ_DB_VERSION = 1;
+    const HLZ_STORE_NAME = 'app_state';
+
+    function openHlzDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(HLZ_DB_NAME, HLZ_DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(HLZ_STORE_NAME)) {
+            db.createObjectStore(HLZ_STORE_NAME);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function idbSet(key, value) {
+      const db = await openHlzDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(HLZ_STORE_NAME, 'readwrite');
+        tx.objectStore(HLZ_STORE_NAME).put(value, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function idbGet(key) {
+      const db = await openHlzDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(HLZ_STORE_NAME, 'readonly');
+        const req = tx.objectStore(HLZ_STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function getLightweightSettings(fullSettings) {
+      const copy = { ...fullSettings };
+      copy.customFrames = (fullSettings.customFrames || []).map(f => ({
+        id: f.id,
+        name: f.name,
+        visible: f.visible,
+        dataUrl: f.dataUrl && f.dataUrl.length < 150000 ? f.dataUrl : '__IDB__'
+      }));
+      ['watermarkDataUrl', 'paymentQrDataUrl', 'gcashQrDataUrl', 'mayaQrDataUrl'].forEach(k => {
+        if (copy[k] && copy[k].length >= 150000) copy[k] = '__IDB__';
+      });
+      return copy;
+    }
+
+    function saveCountersState() {
+      try {
+        saveCountersState();
+      } catch {}
+      idbSet('counters_full', counters).catch(() => {});
+    }
+
+    function saveKeepsakesState() {
+      idbSet('keepsakes_full', savedKeepsakes).catch(() => {});
+      saveKeepsakesState(); catch {}
+      }
+    }
+
+    async function hydratePersistentState() {
+      try {
+        if (navigator.storage && navigator.storage.persist) {
+          await navigator.storage.persist().catch(() => {});
+        }
+        const storedSettings = await idbGet('settings_full');
+        if (storedSettings && typeof storedSettings === 'object') {
+          settings = {
+            ...DEFAULT_SETTINGS,
+            ...storedSettings,
+            customFrames: Array.isArray(storedSettings.customFrames)
+              ? storedSettings.customFrames
+              : [...DEFAULT_SETTINGS.customFrames]
+          };
+        }
+        const storedKeepsakes = await idbGet('keepsakes_full');
+        if (Array.isArray(storedKeepsakes)) {
+          savedKeepsakes = storedKeepsakes;
+        }
+        const storedCounters = await idbGet('counters_full');
+        if (storedCounters && typeof storedCounters === 'object') {
+          counters = { ...counters, ...storedCounters };
+        }
+        applySettingsToUI();
+        if (typeof renderFrameOptions === 'function') renderFrameOptions();
+        if (typeof renderCustomFramesManager === 'function') renderCustomFramesManager();
+        if (typeof renderKeepsakesGallery === 'function') renderKeepsakesGallery();
+      } catch (err) {
+        console.warn('IndexedDB hydration error:', err);
+      }
+    }
+
     // Performance: Debounced storage write so sliders/typing never block the UI thread
     function saveSettingsToStorage(immediate = false) {
       applySettingsToUI();
       clearTimeout(saveSettingsTimer);
-      const commit = () => {
+      const commit = async () => {
         try {
-          localStorage.setItem('hlz_settings_v2', JSON.stringify(settings));
-          showToast('Saved automatically');
+          await idbSet('settings_full', settings);
+          await idbSet('counters_full', counters);
+          try {
+            localStorage.setItem('hlz_settings_v2', JSON.stringify(getLightweightSettings(settings)));
+          } catch {}
+          try {
+            saveCountersState();
+          } catch {}
+          showToast('Saved permanently');
         } catch {
           showToast('Storage full — clear old keepsakes');
         }
       };
       if (immediate) commit();
-      else saveSettingsTimer = setTimeout(commit, 300);
+      else saveSettingsTimer = setTimeout(commit, 250);
     }
+
+    window.addEventListener('pagehide', () => {
+      idbSet('settings_full', settings).catch(() => {});
+      idbSet('keepsakes_full', savedKeepsakes).catch(() => {});
+      idbSet('counters_full', counters).catch(() => {});
+    });
 
     function saveSetting(key, val) {
       settings[key] = val;
@@ -1687,7 +1798,7 @@
 
     function recordPaidMethodAndStart(method) {
       counters[method] = (counters[method] || 0) + 1;
-      localStorage.setItem('hlz_counters', JSON.stringify(counters));
+      saveCountersState();
       session.sessionType = 'paid';
       session.paymentMethod = method;
       showToast(`${method.toUpperCase()} payment confirmed!`);
@@ -2556,7 +2667,7 @@
     function finalizeSession() {
       session.id = generateKeepsakeId(); // exact strip number + date at the moment the strip is made
       counters.strips++;
-      localStorage.setItem('hlz_counters', JSON.stringify(counters));
+      saveCountersState();
 
       const stillCanvas = document.createElement('canvas');
       stillCanvas.width = 320;
@@ -2578,11 +2689,7 @@
           filter: session.filter
         });
         // Keep last 12 keepsakes in localStorage so quota never freezes browser
-        try {
-          localStorage.setItem('hlz_keepsakes', JSON.stringify(savedKeepsakes.slice(0, 3)));
-        } catch {
-          savedKeepsakes = savedKeepsakes.slice(0, 2);
-          try { localStorage.setItem('hlz_keepsakes', JSON.stringify(savedKeepsakes)); } catch {}
+        saveKeepsakesState(); catch {}
         }
       }
 
@@ -2673,7 +2780,7 @@
       document.getElementById('printImageTarget').src = canvas.toDataURL('image/png');
       counters.prints++;
       if (settings.paperRemaining > 0) settings.paperRemaining--;
-      localStorage.setItem('hlz_counters', JSON.stringify(counters));
+      saveCountersState();
       applySettingsToUI();
 
       window.print();
@@ -2815,7 +2922,7 @@
 
     function resetCounters() {
       counters = { strips: 0, prints: 0, gcash: 0, maya: 0, cash: 0 };
-      localStorage.setItem('hlz_counters', JSON.stringify(counters));
+      saveCountersState();
       applySettingsToUI();
       showToast('Counters reset');
     }
@@ -2894,7 +3001,7 @@
       if (!item) return;
       document.getElementById('printImageTarget').src = item.stillUrl;
       counters.prints++;
-      localStorage.setItem('hlz_counters', JSON.stringify(counters));
+      saveCountersState();
       window.print();
     }
 
@@ -2944,7 +3051,7 @@
     function clearAllKeepsakes() {
       if (!confirm('Delete all saved photostrips and live motion keepsakes?')) return;
       savedKeepsakes = [];
-      localStorage.setItem('hlz_keepsakes', '[]');
+      saveKeepsakesState();
       renderKeepsakesGallery();
       showToast('All keepsakes cleared');
     }
@@ -3138,6 +3245,7 @@
     ['pointerdown', 'keydown'].forEach(evt => window.addEventListener(evt, resetIdleTimer, { passive: true }));
 
     applySettingsToUI();
+    hydratePersistentState();
     goToStep(0);
     restoreCloudConnection().catch(err => console.warn('Cloud restore:', err));
 
