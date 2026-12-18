@@ -202,6 +202,14 @@
       gap: 5px; position: relative;
     }
 
+    .mini-strip-graphic.custom {
+      padding: 0; overflow: hidden; gap: 0; background: #EFE6D2; border-radius: 8px;
+    }
+    .mini-strip-graphic.custom .mini-win {
+      position: absolute; background: linear-gradient(135deg, #E5CEA4 0%, #D9B79C 100%);
+    }
+    .mini-strip-graphic.custom img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
     .mini-slot {
       height: 28px; border-radius: 4px;
       background: linear-gradient(135deg, #E5CEA4 0%, #D9B79C 100%);
@@ -264,7 +272,8 @@
     .viewfinder-box video.mirrored { transform: scaleX(-1); }
 
     .dotted-guide {
-      position: absolute; inset: 14% 22%;
+      position: absolute; left: 50%; top: 50%; width: 56%; height: 72%;
+      transform: translate(-50%, -50%);
       border: 2px dashed rgba(255, 253, 249, 0.45);
       border-radius: 24px; pointer-events: none; z-index: 2;
     }
@@ -945,11 +954,11 @@
           <div class="setting-row">
             <div class="setting-info">
               <label>Upload Custom PNG Frame</label>
-              <small>Transparent PNG overlay (e.g. 600×1800px)</small>
+              <small>PNG with transparent photo windows (any shape or count). The booth finds the windows by itself.</small>
             </div>
             <label class="btn-primary" style="padding:8px 16px; font-size:12px; cursor:pointer;">
               + Upload PNG Frame
-              <input type="file" accept="image/png" class="hidden" onchange="uploadCustomPngFrame(event)">
+              <input type="file" accept="image/png,image/webp,image/jpeg" multiple class="hidden" onchange="uploadCustomPngFrame(event)">
             </label>
           </div>
 
@@ -1472,8 +1481,8 @@
       }
       document.getElementById('privacyNoteDisplay').classList.toggle('hidden', !settings.privacyNote);
 
-      document.getElementById('startSequenceBtn').textContent = `● Start ${settings.photoCount}-photo sequence`;
-      document.getElementById('photoCounterBadge').textContent = `Photo ${Math.min(session.photos.length + 1, settings.photoCount)} of ${settings.photoCount}`;
+      document.getElementById('startSequenceBtn').textContent = `● Start ${getPhotoCount()}-photo sequence`;
+      document.getElementById('photoCounterBadge').textContent = `Photo ${Math.min(session.photos.length + 1, getPhotoCount())} of ${getPhotoCount()}`;
 
       document.getElementById('captionControlsWrap').classList.toggle('hidden', !settings.allowDecor);
       document.getElementById('stickerDrawer').classList.toggle('hidden', !settings.allowDecor);
@@ -1552,8 +1561,8 @@
     }
 
     function goToStep(stepNum) {
-      if (stepNum === 3 && session.photos.filter(Boolean).length < settings.photoCount) {
-        showToast(`Please capture or upload all ${settings.photoCount} photos first`);
+      if (stepNum === 3 && session.photos.filter(Boolean).length < getPhotoCount()) {
+        showToast(`Please capture or upload all ${getPhotoCount()} photos first`);
         return;
       }
       resetIdleTimer();
@@ -1573,6 +1582,7 @@
       } else if (stepNum === 2) {
         renderStep2Slots();
         renderCompositeStrip(document.getElementById('step2PreviewCanvas'), session.photos, false);
+        updateCaptureGuide();
       } else if (stepNum === 3) {
         document.getElementById('liveKeepsakeId').textContent = session.id;
         document.getElementById('captionInput').value = session.caption;
@@ -1738,27 +1748,49 @@
         const card = document.createElement('div');
         card.className = 'frame-card' + (session.selectedFrameId === frame.id ? ' selected' : '');
         card.onclick = () => {
+          const before = getPhotoCount();
           session.selectedFrameId = frame.id;
+          if (session.photos.length && getPhotoCount() !== before) {
+            session.photos = [];
+            session.motionFrames = [];
+            session.retakesUsed = 0;
+          }
+          applySettingsToUI();
           renderFrameChoices();
         };
 
-        let slotsHtml = '';
-        for (let i = 0; i < settings.photoCount; i++) {
-          slotsHtml += '<div class="mini-slot"></div>';
+        const cfObj = frame.customUrl ? settings.customFrames.find(c => c.id === frame.id) : null;
+        const lay = cfObj && cfObj.layout && cfObj.layout.windows.length ? cfObj.layout : null;
+        if (cfObj && !cfObj.layout) ensureFrameLayout(cfObj);
+
+        if (lay) {
+          const pct = (v, t) => (v / t * 100).toFixed(3) + '%';
+          const wins = lay.windows.map(w => `<div class="mini-win" style="left:${pct(w.cx - w.w / 2, lay.fw)}; top:${pct(w.cy - w.h / 2, lay.fh)}; width:${pct(w.w, lay.fw)}; height:${pct(w.h, lay.fh)}; transform:rotate(${w.a}rad);"></div>`).join('');
+          const img = `<img src="${frame.customUrl}" alt="">`;
+          card.innerHTML = `
+            <div class="mini-strip-graphic custom" style="width:84px; aspect-ratio:${lay.fw} / ${lay.fh};">
+              ${lay.mode === 'white' ? img + wins : wins + img}
+            </div>
+            <div class="frame-card-title">${frame.name}</div>
+            <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${lay.windows.length} photos</div>
+          `;
+        } else {
+          let slotsHtml = '';
+          for (let i = 0; i < settings.photoCount; i++) {
+            slotsHtml += '<div class="mini-slot"></div>';
+          }
+          const customOverlayHtml = frame.customUrl
+            ? `<img src="${frame.customUrl}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:fill; pointer-events:none;">`
+            : '';
+          card.innerHTML = `
+            <div class="mini-strip-graphic">
+              ${slotsHtml}
+              <div class="mini-footer">HEARTLINGZ</div>
+              ${customOverlayHtml}
+            </div>
+            <div class="frame-card-title">${frame.name}</div>
+          `;
         }
-
-        const customOverlayHtml = frame.customUrl
-          ? `<img src="${frame.customUrl}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:fill; pointer-events:none;">`
-          : '';
-
-        card.innerHTML = `
-          <div class="mini-strip-graphic">
-            ${slotsHtml}
-            <div class="mini-footer">HEARTLINGZ</div>
-            ${customOverlayHtml}
-          </div>
-          <div class="frame-card-title">${frame.name}</div>
-        `;
         grid.appendChild(card);
       });
     }
@@ -1796,7 +1828,7 @@
     }
 
     function renderStep2Slots() {
-      const count = settings.photoCount;
+      const count = getPhotoCount();
       const dots = document.getElementById('sequenceDots');
       dots.innerHTML = '';
       for (let i = 0; i < count; i++) {
@@ -1946,10 +1978,10 @@
       session.retakesUsed = 0;
       renderStep2Slots();
 
-      for (let i = 0; i < settings.photoCount; i++) {
-        document.getElementById('photoCounterBadge').textContent = `Photo ${i + 1} of ${settings.photoCount}`;
+      for (let i = 0; i < getPhotoCount(); i++) {
+        document.getElementById('photoCounterBadge').textContent = `Photo ${i + 1} of ${getPhotoCount()}`;
         await captureSingleSlotWithMotion(i);
-        if (i < settings.photoCount - 1) await new Promise(r => setTimeout(r, 550));
+        if (i < getPhotoCount() - 1) await new Promise(r => setTimeout(r, 550));
       }
 
       isCapturingSequence = false;
@@ -1973,7 +2005,7 @@
     }
 
     function handleManualPhotoUpload(event) {
-      const files = Array.from(event.target.files).slice(0, settings.photoCount);
+      const files = Array.from(event.target.files).slice(0, getPhotoCount());
       if (!files.length) return;
       files.forEach((file, idx) => {
         const reader = new FileReader();
@@ -2130,6 +2162,206 @@
       return f.trim() || 'none';
     }
 
+    // =====================================================================
+    // FRAME WINDOW READER
+    // Reads a frame image and finds where the photos go:
+    //  1) transparent holes (best: any shape, any count, tilted or not)
+    //  2) fallback: big pure-white boxes (frames exported with white placeholders)
+    // =====================================================================
+    const FRAME_LAYOUT_VERSION = 2;
+    const frameLayoutBusy = {};
+
+    function getActiveCustomFrame() {
+      return settings.customFrames.find(f => f.id === session.selectedFrameId && f.visible) || null;
+    }
+    function getFrameLayout() {
+      const cf = getActiveCustomFrame();
+      return (cf && cf.layout && cf.layout.v === FRAME_LAYOUT_VERSION && cf.layout.windows.length) ? cf.layout : null;
+    }
+    function getPhotoCount() {
+      const lay = getFrameLayout();
+      return lay ? lay.windows.length : settings.photoCount;
+    }
+
+    function drawCover(ctx, img, x, y, w, h) {
+      const imgRatio = img.width / img.height;
+      let dw = w, dh = h, dx = x, dy = y;
+      if (imgRatio > w / h) { dw = h * imgRatio; dx = x - (dw - w) / 2; }
+      else { dh = w / imgRatio; dy = y - (dh - h) / 2; }
+      ctx.drawImage(img, dx, dy, dw, dh);
+    }
+
+    // Flood-fill the mask and return every blob that is big enough to be a photo window.
+    function findRegions(mask, w, h, minAreaFrac) {
+      const total = w * h;
+      const seen = new Uint8Array(total);
+      const stack = new Int32Array(total);
+      const out = [];
+      for (let start = 0; start < total; start++) {
+        if (!mask[start] || seen[start]) continue;
+        let sp = 0;
+        stack[sp++] = start; seen[start] = 1;
+        let area = 0, minX = w, maxX = 0, minY = h, maxY = 0;
+        const edge = [];
+        while (sp) {
+          const p = stack[--sp];
+          const x = p % w, y = (p / w) | 0;
+          area++;
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          let isEdge = false;
+          if (x > 0)     { const q = p - 1; if (mask[q]) { if (!seen[q]) { seen[q] = 1; stack[sp++] = q; } } else isEdge = true; } else isEdge = true;
+          if (x < w - 1) { const q = p + 1; if (mask[q]) { if (!seen[q]) { seen[q] = 1; stack[sp++] = q; } } else isEdge = true; } else isEdge = true;
+          if (y > 0)     { const q = p - w; if (mask[q]) { if (!seen[q]) { seen[q] = 1; stack[sp++] = q; } } else isEdge = true; } else isEdge = true;
+          if (y < h - 1) { const q = p + w; if (mask[q]) { if (!seen[q]) { seen[q] = 1; stack[sp++] = q; } } else isEdge = true; } else isEdge = true;
+          if (isEdge) edge.push(x, y);
+        }
+        if (area < total * minAreaFrac) continue;
+        const sides = (minX === 0) + (maxX === w - 1) + (minY === 0) + (maxY === h - 1);
+        out.push({ area, minX, maxX, minY, maxY, edge, sides });
+      }
+      return out;
+    }
+
+    // Best-fit rectangle (handles tilted polaroids) from a region's outline.
+    function fitRect(edge) {
+      const n = edge.length / 2;
+      const measure = deg => {
+        const t = deg * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t);
+        let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+        for (let i = 0; i < n; i++) {
+          const x = edge[2 * i] + 0.5, y = edge[2 * i + 1] + 0.5;
+          const u = x * c + y * sn, v = -x * sn + y * c;
+          if (u < u0) u0 = u; if (u > u1) u1 = u;
+          if (v < v0) v0 = v; if (v > v1) v1 = v;
+        }
+        return { deg, c, sn, u0, u1, v0, v1, area: (u1 - u0) * (v1 - v0) };
+      };
+      const base = measure(0);
+      let best = base;
+      for (let d = -30; d <= 30; d += 0.5) {
+        if (d === 0) continue;
+        const m = measure(d);
+        if (m.area < best.area) best = m;
+      }
+      if (best.area > base.area * 0.985) best = base;   // keep straight windows (hearts, squares) straight
+      const cu = (best.u0 + best.u1) / 2, cv = (best.v0 + best.v1) / 2;
+      return {
+        cx: cu * best.c - cv * best.sn,
+        cy: cu * best.sn + cv * best.c,
+        w: best.u1 - best.u0 + 1,
+        h: best.v1 - best.v0 + 1,
+        a: best.deg * Math.PI / 180
+      };
+    }
+
+    function sortWindows(list) {
+      return list.sort((p, q) => Math.abs(p.cy - q.cy) < Math.min(p.h, q.h) * 0.5 ? p.cx - q.cx : p.cy - q.cy);
+    }
+
+    function analyzeFrameSource(src, fw, fh) {
+      const scale = Math.min(1, 420 / fw);
+      const aw = Math.max(1, Math.round(fw * scale)), ah = Math.max(1, Math.round(fh * scale));
+      const cv = document.createElement('canvas');
+      cv.width = aw; cv.height = ah;
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(src, 0, 0, aw, ah);
+      const data = cx.getImageData(0, 0, aw, ah).data;
+      const total = aw * ah;
+
+      const build = (mode, regions) => {
+        let wins = regions.map(r => {
+          const f = fitRect(r.edge);
+          const bleed = mode === 'transparent' ? 0.004 * fw : 0;   // photo slips slightly under the frame edge: no gaps
+          return { cx: f.cx / scale, cy: f.cy / scale, w: f.w / scale + bleed * 2, h: f.h / scale + bleed * 2, a: f.a };
+        });
+        wins = sortWindows(wins).slice(0, 8);
+        // brightness of the area under the last window (to pick caption text color)
+        let bottomPx = 0;
+        wins.forEach(w => {
+          const ext = Math.abs(Math.cos(w.a)) * w.h / 2 + Math.abs(Math.sin(w.a)) * w.w / 2;
+          bottomPx = Math.max(bottomPx, w.cy + ext);
+        });
+        let lumSum = 0, lumN = 0;
+        for (let y = Math.min(ah - 1, Math.ceil(bottomPx * scale)); y < ah; y++) {
+          for (let x = 0; x < aw; x++) {
+            const i = (y * aw + x) * 4;
+            if (data[i + 3] > 128) { lumSum += (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255; lumN++; }
+          }
+        }
+        return { v: FRAME_LAYOUT_VERSION, fw, fh, mode, windows: wins, bottom: Math.min(fh, bottomPx), lum: lumN ? lumSum / lumN : 0.5 };
+      };
+
+      // 1) transparent holes
+      const hole = new Uint8Array(total);
+      for (let i = 0; i < total; i++) hole[i] = data[i * 4 + 3] < 128 ? 1 : 0;
+      let regs = findRegions(hole, aw, ah, 0.012).filter(r => r.sides < 3);
+      if (regs.length) return build('transparent', regs);
+
+      // 2) fallback: white placeholder boxes
+      const white = new Uint8Array(total);
+      for (let i = 0; i < total; i++) {
+        const j = i * 4;
+        white[i] = (data[j + 3] > 200 && data[j] > 246 && data[j + 1] > 246 && data[j + 2] > 246) ? 1 : 0;
+      }
+      regs = findRegions(white, aw, ah, 0.02).filter(r => {
+        const box = (r.maxX - r.minX + 1) * (r.maxY - r.minY + 1);
+        return r.sides < 3 && r.area / box > 0.55;
+      });
+      if (regs.length) return build('white', regs);
+
+      return { v: FRAME_LAYOUT_VERSION, fw, fh, mode: 'none', windows: [], bottom: fh, lum: 0.5 };
+    }
+
+    function ensureFrameLayout(cf) {
+      if (cf.layout && cf.layout.v === FRAME_LAYOUT_VERSION) return Promise.resolve(cf.layout);
+      if (frameLayoutBusy[cf.id]) return frameLayoutBusy[cf.id];
+      frameLayoutBusy[cf.id] = new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+          try { cf.layout = analyzeFrameSource(img, img.naturalWidth, img.naturalHeight); } catch (e) { console.warn('Frame scan failed', e); }
+          delete frameLayoutBusy[cf.id];
+          try { localStorage.setItem('hlz_settings_v2', JSON.stringify(settings)); } catch {}
+          refreshFrameDependentUI();
+          resolve(cf.layout || null);
+        };
+        img.onerror = () => { delete frameLayoutBusy[cf.id]; resolve(null); };
+        img.src = cf.dataUrl;
+      });
+      return frameLayoutBusy[cf.id];
+    }
+
+    function refreshFrameDependentUI() {
+      applySettingsToUI();
+      if (!document.getElementById('step1').classList.contains('hidden')) renderFrameChoices();
+      if (!document.getElementById('step2').classList.contains('hidden')) {
+        renderStep2Slots();
+        renderCompositeStrip(document.getElementById('step2PreviewCanvas'), session.photos, false);
+        updateCaptureGuide();
+      }
+      if (!document.getElementById('step3').classList.contains('hidden')) {
+        renderCompositeStrip(document.getElementById('step3Canvas'), session.photos, false);
+      }
+    }
+
+    // Dotted guide = exactly the part of the camera picture the frame window will show.
+    function updateCaptureGuide() {
+      const vf = document.getElementById('viewfinderBox');
+      const g = document.querySelector('.dotted-guide');
+      if (!vf || !g) return;
+      const lay = getFrameLayout();
+      if (!lay) { g.style.width = ''; g.style.height = ''; return; }
+      const bw = vf.clientWidth, bh = vf.clientHeight;
+      if (!bw || !bh) return;
+      const ratio = lay.windows.reduce((t, w) => t + w.w / w.h, 0) / lay.windows.length;
+      const cw = Math.min(bw, bh * 4 / 3), ch = cw * 3 / 4;     // the camera grab is a centered 4:3 picture
+      let gw, gh;
+      if (ratio > 4 / 3) { gw = cw; gh = cw / ratio; } else { gh = ch; gw = ch * ratio; }
+      g.style.width = Math.round(gw * 0.96) + 'px';
+      g.style.height = Math.round(gh * 0.96) + 'px';
+    }
+    window.addEventListener('resize', updateCaptureGuide);
+
     const imageCache = {};
     function getCachedImage(src) {
       if (!src) return null;
@@ -2169,80 +2401,126 @@
       const W = canvas.width;
       const H = canvas.height;
       const palette = PALETTES.find(p => p.id === session.paletteId) || PALETTES[1];
+      const filterStr = getFilterCss(session.filter, applyPrintAdjust);
 
       ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = palette.bg;
       ctx.fillRect(0, 0, W, H);
 
-      const margin = Math.round((settings.safeMargin / 18) * (W * 0.065));
-      const gap = Math.round(W * 0.04);
-      const footerH = Math.round(H * 0.13);
-      const count = settings.photoCount;
-      const availH = H - margin * 2 - footerH - gap * (count - 1);
-      const slotH = Math.floor(availH / count);
-      const slotW = W - margin * 2;
-      const filterStr = getFilterCss(session.filter, applyPrintAdjust);
+      const cf = getActiveCustomFrame();
+      const layout = getFrameLayout();
+      let margin = Math.round((settings.safeMargin / 18) * (W * 0.065));
+      let footerH = Math.round(H * 0.13);
+      let footerCenterY = 0;
+      let textColor = palette.text;
+      let footerScale = 1;
+      let showFooter = true;
 
-      for (let i = 0; i < count; i++) {
-        const y = margin + i * (slotH + gap);
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(margin, y, slotW, slotH, 10);
-        ctx.clip();
+      if (layout) {
+        // ===== Custom frame: photos go exactly into the windows read from the PNG =====
+        const sc = Math.min(W / layout.fw, H / layout.fh);
+        const ox = (W - layout.fw * sc) / 2;
+        const oy = (H - layout.fh * sc) / 2;
+        const frameImg = getCachedImage(cf.dataUrl);
 
-        const src = photoSet && photoSet[i];
-        const img = getCachedImage(src);
-        if (img) {
-          if (filterStr !== 'none') ctx.filter = filterStr;
-          const imgRatio = img.width / img.height;
-          const slotRatio = slotW / slotH;
-          let dw = slotW, dh = slotH, dx = margin, dy = y;
-          if (imgRatio > slotRatio) {
-            dw = slotH * imgRatio;
-            dx = margin - (dw - slotW) / 2;
+        const drawFrame = () => { if (frameImg) ctx.drawImage(frameImg, ox, oy, layout.fw * sc, layout.fh * sc); };
+        const drawPhotos = () => {
+          layout.windows.forEach((win, i) => {
+            const ww = win.w * sc, wh = win.h * sc;
+            ctx.save();
+            ctx.translate(ox + win.cx * sc, oy + win.cy * sc);
+            ctx.rotate(win.a);
+            ctx.beginPath();
+            ctx.rect(-ww / 2, -wh / 2, ww, wh);
+            ctx.clip();
+            const img = getCachedImage(photoSet && photoSet[i]);
+            if (img) {
+              if (filterStr !== 'none') ctx.filter = filterStr;
+              drawCover(ctx, img, -ww / 2, -wh / 2, ww, wh);
+              if (filterStr !== 'none') ctx.filter = 'none';
+            } else {
+              const g = ctx.createLinearGradient(-ww / 2, -wh / 2, ww / 2, wh / 2);
+              g.addColorStop(0, '#E7D1A7');
+              g.addColorStop(1, '#D7B399');
+              ctx.fillStyle = g;
+              ctx.fillRect(-ww / 2, -wh / 2, ww, wh);
+            }
+            ctx.restore();
+          });
+        };
+
+        if (layout.mode === 'white') { drawFrame(); drawPhotos(); }
+        else { drawPhotos(); drawFrame(); }
+
+        // Caption goes in the free band under the last window (if the frame has room for it)
+        const bandTop = oy + layout.bottom * sc;
+        const bandH = H - bandTop;
+        showFooter = cf.showCaption === true && bandH > H * 0.045;
+        footerH = Math.max(0, Math.round(bandH));
+        footerScale = Math.max(0.3, Math.min(1, bandH / (H * 0.13)));
+        footerCenterY = bandTop + bandH / 2;
+        textColor = layout.lum < 0.5 ? '#FFFDF9' : '#2B0A12';
+        margin = Math.round(W * 0.065);
+      } else {
+        // ===== Built-in classic strip (also the fallback when a frame has no windows) =====
+        const gap = Math.round(W * 0.04);
+        const count = getPhotoCount();
+        const availH = H - margin * 2 - footerH - gap * (count - 1);
+        const slotH = Math.floor(availH / count);
+        const slotW = W - margin * 2;
+
+        for (let i = 0; i < count; i++) {
+          const y = margin + i * (slotH + gap);
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(margin, y, slotW, slotH, 10);
+          ctx.clip();
+          const img = getCachedImage(photoSet && photoSet[i]);
+          if (img) {
+            if (filterStr !== 'none') ctx.filter = filterStr;
+            drawCover(ctx, img, margin, y, slotW, slotH);
+            if (filterStr !== 'none') ctx.filter = 'none';
           } else {
-            dh = slotW / imgRatio;
-            dy = y - (dh - slotH) / 2;
+            const g = ctx.createLinearGradient(margin, y, margin + slotW, y + slotH);
+            g.addColorStop(0, '#E7D1A7');
+            g.addColorStop(1, '#D7B399');
+            ctx.fillStyle = g;
+            ctx.fillRect(margin, y, slotW, slotH);
           }
-          ctx.drawImage(img, dx, dy, dw, dh);
-          if (filterStr !== 'none') ctx.filter = 'none';
-        } else {
-          const g = ctx.createLinearGradient(margin, y, margin + slotW, y + slotH);
-          g.addColorStop(0, '#E7D1A7');
-          g.addColorStop(1, '#D7B399');
-          ctx.fillStyle = g;
-          ctx.fillRect(margin, y, slotW, slotH);
+          ctx.restore();
         }
-        ctx.restore();
+
+        if (cf && cf.dataUrl) {
+          const frameImg = getCachedImage(cf.dataUrl);
+          if (frameImg) ctx.drawImage(frameImg, 0, 0, W, H);
+          if (!cf.layout) ensureFrameLayout(cf);
+        }
+        footerCenterY = H - footerH / 2 - margin * 0.25;
       }
 
-      const customFrame = settings.customFrames.find(f => f.id === session.selectedFrameId);
-      if (customFrame && customFrame.dataUrl) {
-        const frameImg = getCachedImage(customFrame.dataUrl);
-        if (frameImg) ctx.drawImage(frameImg, 0, 0, W, H);
-      }
-
-      const footerText = (session.caption && session.caption.trim()) ? session.caption.trim() : 'HEARTLINGZ';
-      ctx.fillStyle = palette.text;
-      ctx.font = `700 ${Math.round(W * 0.068)}px "Playfair Display", Georgia, serif`;
-      ctx.textBaseline = 'middle';
-
-      const footerCenterY = H - footerH / 2 - margin * 0.25;
-      const showCode = settings.showCodeLine !== false;
-      const captionY = showCode ? footerCenterY - W * 0.03 : footerCenterY;
-      const textX = session.captionAlign === 'left' ? margin + 4 : (session.captionAlign === 'right' ? W - margin - 4 : W / 2);
-      const textAlign = session.captionAlign === 'left' ? 'left' : (session.captionAlign === 'right' ? 'right' : 'center');
-      ctx.textAlign = textAlign;
-      ctx.fillText(footerText, textX, captionY, W - margin * 2);
-
-      if (showCode) {
-        ctx.save();
-        ctx.globalAlpha = 0.8;
-        ctx.font = `600 ${Math.max(7, Math.round(W * 0.03))}px "Plus Jakarta Sans", Arial, sans-serif`;
-        ctx.textAlign = textAlign;
+      if (showFooter) {
+        const footerText = (session.caption && session.caption.trim()) ? session.caption.trim() : 'HEARTLINGZ';
+        const fW = W * footerScale;
+        ctx.fillStyle = textColor;
+        ctx.font = `700 ${Math.round(fW * 0.068)}px "Playfair Display", Georgia, serif`;
         ctx.textBaseline = 'middle';
-        ctx.fillText(`HEARTLINGZ PHOTOBOOTH | ${session.id}`, textX, footerCenterY + W * 0.055, W - margin * 2);
-        ctx.restore();
+
+        const showCode = settings.showCodeLine !== false;
+        const captionY = showCode ? footerCenterY - fW * 0.03 : footerCenterY;
+        const textX = session.captionAlign === 'left' ? margin + 4 : (session.captionAlign === 'right' ? W - margin - 4 : W / 2);
+        const textAlign = session.captionAlign === 'left' ? 'left' : (session.captionAlign === 'right' ? 'right' : 'center');
+        ctx.textAlign = textAlign;
+        ctx.fillText(footerText, textX, captionY, W - margin * 2);
+
+        if (showCode) {
+          ctx.save();
+          ctx.globalAlpha = 0.8;
+          ctx.font = `600 ${Math.max(7, Math.round(fW * 0.03))}px "Plus Jakarta Sans", Arial, sans-serif`;
+          ctx.textAlign = textAlign;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`HEARTLINGZ PHOTOBOOTH | ${session.id}`, textX, footerCenterY + fW * 0.055, W - margin * 2);
+          ctx.restore();
+        }
       }
 
       if (settings.watermarkDataUrl) {
@@ -2319,7 +2597,7 @@
         const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
         liveAnimTimer = setInterval(() => {
           const frameSlice = [];
-          for (let i = 0; i < settings.photoCount; i++) {
+          for (let i = 0; i < getPhotoCount(); i++) {
             const burst = session.motionFrames[i];
             frameSlice[i] = (burst && burst.length) ? burst[liveFrameCursor % burst.length] : session.photos[i];
           }
@@ -2366,7 +2644,7 @@
       for (let loop = 0; loop < 2; loop++) {
         for (let f = 0; f < maxFrames; f++) {
           const slice = [];
-          for (let s = 0; s < settings.photoCount; s++) {
+          for (let s = 0; s < getPhotoCount(); s++) {
             const burst = session.motionFrames[s];
             slice[s] = (burst && burst.length) ? burst[f % burst.length] : session.photos[s];
           }
@@ -2411,21 +2689,47 @@
       goToStep(0);
     }
 
-    function uploadCustomPngFrame(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = e => {
-        const frameName = file.name.replace(/\.png$/i, '').slice(0, 22) || 'Custom PNG Frame';
-        settings.customFrames.push({
-          id: 'cf_' + Date.now(),
-          name: frameName,
-          dataUrl: e.target.result,
-          visible: true
-        });
-        saveSettingsToStorage(true);
-      };
-      reader.readAsDataURL(file);
+    function loadImageFromFile(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+        img.src = url;
+      });
+    }
+
+    async function uploadCustomPngFrame(event) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      if (!files.length) return;
+      showToast(files.length > 1 ? `Reading ${files.length} frames...` : 'Reading frame...');
+      const report = [];
+      for (const file of files) {
+        try {
+          const img = await loadImageFromFile(file);
+          // Shrink to print size (600px wide) so many frames fit in storage. Windows are read from the shrunk copy.
+          const tw = Math.min(600, img.naturalWidth);
+          const th = Math.round(img.naturalHeight * tw / img.naturalWidth);
+          const c = document.createElement('canvas');
+          c.width = tw; c.height = th;
+          const cx = c.getContext('2d');
+          cx.imageSmoothingQuality = 'high';
+          cx.drawImage(img, 0, 0, tw, th);
+          const layout = analyzeFrameSource(c, tw, th);
+          let dataUrl = c.toDataURL('image/webp', 0.92);
+          if (!dataUrl.startsWith('data:image/webp')) dataUrl = c.toDataURL('image/png');
+          const name = file.name.replace(/\.(png|jpe?g|webp)$/i, '').slice(0, 22) || 'Custom Frame';
+          settings.customFrames.push({ id: 'cf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name, dataUrl, visible: true, showCaption: false, layout });
+          report.push(layout.windows.length ? `${name}: ${layout.windows.length} windows` : `${name}: no photo windows found`);
+        } catch (err) {
+          console.warn(err);
+          report.push(`${file.name}: could not read`);
+        }
+      }
+      saveSettingsToStorage(true);
+      const bad = report.filter(r => /no photo|could not/.test(r));
+      showToast(bad.length ? bad[0] + ' — make the photo areas transparent in the PNG' : report.join(' • '));
     }
 
     function renderCustomFramesManager() {
@@ -2447,15 +2751,29 @@
         row.innerHTML = `
           <div style="display:flex; align-items:center; gap:10px;">
             <img src="${cf.dataUrl}" style="width:28px; height:42px; object-fit:contain; background:#EEE; border-radius:4px;">
-            <div class="setting-info"><label>${cf.name}</label><small>Custom PNG Overlay</small></div>
+            <div class="setting-info"><label>${cf.name}</label><small>${cf.layout ? (cf.layout.windows.length ? cf.layout.windows.length + ' photo windows found' + (cf.layout.mode === 'white' ? ' (white boxes)' : '') : '⚠ No photo windows found — using classic layout') : 'Scanning…'}</small></div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
+            <button class="reset-link" title="Caption on this frame" onclick="toggleFrameCaption(${idx})">Caption: ${cf.showCaption === true ? 'On' : 'Off'}</button>
+            <button class="reset-link" title="Re-scan windows" onclick="rescanFrame(${idx})">↻</button>
             <label class="switch"><input type="checkbox" ${cf.visible ? 'checked' : ''} onchange="toggleCustomFrame(${idx}, this.checked)"><span class="slider-round"></span></label>
             <button class="reset-link" onclick="deleteCustomFrame(${idx})">✕</button>
           </div>
         `;
         list.appendChild(row);
       });
+    }
+
+    function toggleFrameCaption(idx) {
+      const cf = settings.customFrames[idx];
+      cf.showCaption = cf.showCaption !== true;
+      saveSettingsToStorage(true);
+    }
+
+    function rescanFrame(idx) {
+      const cf = settings.customFrames[idx];
+      delete cf.layout;
+      ensureFrameLayout(cf);
     }
 
     function toggleCustomFrame(idx, val) {
@@ -2834,6 +3152,7 @@
 
     applySettingsToUI();
     goToStep(0);
+    settings.customFrames.forEach(cf => ensureFrameLayout(cf));
     restoreCloudConnection().catch(err => console.warn('Cloud restore:', err));
 
     // PWA: installable shell and offline app files when hosted over HTTPS.
