@@ -1,20 +1,79 @@
-const CACHE_NAME = 'heartlingz-shell-v4';
-const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
-self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
-  self.skipWaiting();
+// Heartlingz Photobooth service worker (v5): runs the whole booth with no internet.
+const VERSION = 'heartlingz-v5';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+// Optional local copies of libraries (drop files into /vendor to bundle them; missing files are simply skipped)
+const OPTIONAL = ['./vendor/qrious.min.js', './vendor/jsQR.min.js', './vendor/supabase.js'];
+// Online-only assets we keep after the first visit
+const CROSS = [
+  'https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js',
+  'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
+  'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'
+];
+const CROSS_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net'];
+
+async function precache() {
+  const cache = await caches.open(VERSION);
+  await cache.addAll(SHELL);
+  await Promise.allSettled(OPTIONAL.map(u => cache.add(u)));
+  await Promise.allSettled(CROSS.map(async u => {
+    const res = await fetch(u, { mode: 'no-cors' });
+    if (res && (res.ok || res.type === 'opaque')) await cache.put(u, res);
+  }));
+}
+
+self.addEventListener('install', e => {
+  e.waitUntil(precache().then(() => self.skipWaiting()));
 });
-self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key)))));
-  self.clients.claim();
+
+self.addEventListener('activate', e => {
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
-self.addEventListener('fetch', event => {
-  const request = event.request;
-  if (request.method !== 'GET') return;
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
-    if (response && response.ok) { const copy = response.clone(); caches.open(CACHE_NAME).then(cache => cache.put(request, copy)); }
-    return response;
-  }).catch(() => caches.match('./index.html'))));
+
+self.addEventListener('message', e => {
+  if (e.data === 'precache') e.waitUntil(precache().catch(() => {}));
+  if (e.data === 'skipWaiting') self.skipWaiting();
+});
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+
+  // Fonts + library CDNs: cache first, remember on first successful load
+  if (url.origin !== location.origin) {
+    if (!CROSS_HOSTS.includes(url.hostname)) return;
+    e.respondWith((async () => {
+      const cache = await caches.open(VERSION);
+      const hit = await cache.match(req);
+      if (hit) return hit;
+      try {
+        const res = await fetch(req);
+        if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+        return res;
+      } catch {
+        return Response.error();
+      }
+    })());
+    return;
+  }
+
+  // The app itself: open instantly from cache, refresh quietly in the background
+  e.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    const isNav = req.mode === 'navigate';
+    const key = isNav ? './index.html' : req;
+    const cached = await cache.match(key, { ignoreSearch: true });
+    const network = fetch(req).then(res => {
+      if (res && res.ok) cache.put(key, res.clone());
+      return res;
+    }).catch(() => null);
+    if (cached) { e.waitUntil(network); return cached; }
+    const res = await network;
+    if (res) return res;
+    return isNav ? (await cache.match('./index.html')) || Response.error() : Response.error();
+  })());
 });
