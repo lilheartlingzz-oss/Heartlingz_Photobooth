@@ -1,8 +1,9 @@
 // Heartlingz Photobooth service worker (v5): runs the whole booth with no internet.
 const VERSION = 'heartlingz-v5';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const SHELL = ['./', './index.html'];
+const EXTRA = ['./manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 // Optional local copies of libraries (drop files into /vendor to bundle them; missing files are simply skipped)
-const OPTIONAL = ['./vendor/qrious.min.js', './vendor/jsQR.min.js', './vendor/supabase.js'];
+const OPTIONAL = [];
 // Online-only assets we keep after the first visit
 const CROSS = [
   'https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js',
@@ -14,6 +15,7 @@ const CROSS_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.
 async function precache() {
   const cache = await caches.open(VERSION);
   await cache.addAll(SHELL);
+  await Promise.allSettled(EXTRA.map(u => cache.add(u)));   // a missing icon never blocks installing the offline worker
   await Promise.allSettled(OPTIONAL.map(u => cache.add(u)));
   await Promise.allSettled(CROSS.map(async u => {
     const res = await fetch(u, { mode: 'no-cors' });
