@@ -774,7 +774,7 @@
       <div class="final-preview-card">
         <div class="toggle-pill-bar">
           <button class="toggle-pill-btn active" id="viewStillBtn" onclick="setFinalPreviewMode('still')">Still Photostrip</button>
-          <button class="toggle-pill-btn" id="viewLiveBtn" onclick="setFinalPreviewMode('live')">✨ Live Photostrip (2s Motion)</button>
+          <button class="toggle-pill-btn" id="viewLiveBtn" onclick="setFinalPreviewMode('live')">✨ Live Photostrip (3s Motion)</button>
         </div>
 
         <canvas id="finalStripCanvas" width="320" height="960" style="width:230px; border-radius:16px; box-shadow:0 12px 30px rgba(44,11,18,0.14);"></canvas>
@@ -799,7 +799,7 @@
         </button>
 
         <button class="btn-secondary" id="downloadLiveBtn" onclick="downloadLivePhotostrip()" style="width:100%;">
-          🎬 Download Live Photostrip (Animated Motion)
+          🎬 Download Live Photostrip (5s MP4)
         </button>
 
         <div style="background:var(--bg-card-alt); border-radius:14px; padding:12px 16px; font-size:12px; color:var(--text-muted);">
@@ -2044,47 +2044,71 @@
       return grabCanvas.toDataURL('image/jpeg', quality);
     }
 
+    // Live photo timing: 1.5s BEFORE the shutter + 1.5s AFTER = 3s of motion, sampled at 10 fps.
+    const MOTION_PRE_MS = 1500;
+    const MOTION_POST_MS = 1500;
+    const MOTION_STEP_MS = 100;          // 10 frames per second
+    const LIVE_VIDEO_MS = 5000;          // exported MP4 is always 5 seconds long
+    // Old keepsakes saved with the previous ~9-frame burst keep their original slower playback speed.
+    function motionFrameMs(maxFrames) { return maxFrames > 12 ? MOTION_STEP_MS : 240; }
+
     async function captureSingleSlotWithMotion(slotIndex) {
       const overlay = document.getElementById('countdownOverlay');
       const recPill = document.getElementById('recIndicator');
       overlay.classList.remove('hidden');
       recPill.classList.remove('hidden');
 
-      const recordedBurst = [];
+      // Rolling sampler: runs through the countdown AND after the shutter, timestamping every frame
+      const samples = [];
+      const sampler = setInterval(() => {
+        samples.push({ t: Date.now(), src: grabCurrentVideoFrame(0.6) });
+        // keep only what we could still need (pre-roll window + a little slack)
+        const cutoff = Date.now() - (MOTION_PRE_MS + 600);
+        while (samples.length && samples[0].t < cutoff && !samples.shutterT) samples.shift();
+      }, MOTION_STEP_MS);
+
       const totalSeconds = settings.countdown;
-      const motionWindowMs = 2000;
-      const endTime = Date.now() + totalSeconds * 1000;
-
-      // Capture 8 smooth motion frames over the final 2 seconds (every 250ms)
-      const burstSampler = setInterval(() => {
-        const remaining = endTime - Date.now();
-        if (remaining <= motionWindowMs && remaining > 80 && recordedBurst.length < 8) {
-          recordedBurst.push(grabCurrentVideoFrame(0.62));
-        }
-      }, 250);
-
       for (let sec = totalSeconds; sec >= 1; sec--) {
         overlay.textContent = sec;
         await new Promise(r => setTimeout(r, 1000));
       }
 
-      clearInterval(burstSampler);
+      // ---- SHUTTER ----
+      const shutterT = Date.now();
+      samples.shutterT = shutterT;
       overlay.classList.add('hidden');
-      recPill.classList.add('hidden');
-
       triggerScreenFlash();
       playShutterSound();
 
       const stillShot = grabCurrentVideoFrame(0.88);
-      recordedBurst.push(stillShot);
-
-      // Pre-decode all frames into cache right away so playback never stutters
-      recordedBurst.forEach(src => getCachedImage(src));
-
       session.photos[slotIndex] = stillShot;
-      session.motionFrames[slotIndex] = recordedBurst;
+      session.motionFrames[slotIndex] = [stillShot];   // placeholder until the post-roll finishes
+      getCachedImage(stillShot);
       renderStep2Slots();
       renderCompositeStrip(document.getElementById('step2PreviewCanvas'), session.photos, false);
+
+      // Keep recording for 1.5s after the shutter (LIVE MOTION pill stays on)
+      await new Promise(r => setTimeout(r, MOTION_POST_MS + MOTION_STEP_MS));
+      clearInterval(sampler);
+      recPill.classList.add('hidden');
+
+      // Build an evenly spaced 3s clip: 15 frames before + 15 frames after the shutter
+      const frameCount = Math.round((MOTION_PRE_MS + MOTION_POST_MS) / MOTION_STEP_MS);
+      const clip = [];
+      for (let k = 0; k < frameCount; k++) {
+        const target = shutterT - MOTION_PRE_MS + k * MOTION_STEP_MS;
+        let best = samples[0], bestD = Infinity;
+        for (const smp of samples) {
+          const d = Math.abs(smp.t - target);
+          if (d < bestD) { bestD = d; best = smp; }
+        }
+        if (best) clip.push(best.src);
+      }
+      if (!clip.length) clip.push(stillShot);
+
+      // Pre-decode all frames so playback and MP4 export never stutter
+      clip.forEach(src => getCachedImage(src));
+      session.motionFrames[slotIndex] = clip;
     }
 
     async function startPhotoSequence() {
@@ -2713,7 +2737,7 @@
           }
           renderCompositeStrip(canvas, frameSlice, true, true);
           liveFrameCursor = (liveFrameCursor + 1) % maxFrames;
-        }, 240);
+        }, motionFrameMs(maxFrames));
       }
     }
 
@@ -2743,41 +2767,57 @@
     async function downloadLivePhotostrip() {
       const fmt = pickVideoFormat();
       if (!fmt) { showToast('This browser cannot record video. Update Chrome.'); return; }
-      showToast(fmt.ext === 'mp4' ? 'Rendering Live Photostrip (MP4)...' : 'Rendering Live Photostrip...');
+      showToast(fmt.ext === 'mp4' ? 'Rendering 5-second Live Photostrip (MP4)...' : 'Rendering 5-second Live Photostrip...');
       const canvas = document.createElement('canvas');
       canvas.width = 432;
       canvas.height = 1296;
 
       const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
-      const stream = canvas.captureStream(8);
+      const frameMs = motionFrameMs(maxFrames);
+      const motionMs = maxFrames * frameMs;                 // 3s of real motion
+      const stream = canvas.captureStream(10);
       const recorder = new MediaRecorder(stream, { mimeType: fmt.mime, videoBitsPerSecond: 4000000 });
       const chunks = [];
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: fmt.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${session.id}-Live-Photostrip.${fmt.ext}`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-        showToast(fmt.ext === 'mp4' ? 'Live Photostrip (MP4) downloaded!' : 'Downloaded as WebM: this browser cannot make MP4');
-      };
+      const done = new Promise(resolve => {
+        recorder.onstop = () => {
+          const blob = new Blob(chunks, { type: fmt.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${session.id}-Live-Photostrip.${fmt.ext}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          showToast(fmt.ext === 'mp4' ? 'Live Photostrip (MP4, 5s) downloaded!' : 'Downloaded as WebM: this browser cannot make MP4');
+          resolve();
+        };
+      });
 
+      // Make sure every frame is decoded before recording starts
+      session.motionFrames.forEach(arr => (arr || []).forEach(src => getCachedImage(src)));
+      await new Promise(r => setTimeout(r, 250));
+
+      // Timeline: 0 to 3s = the motion (1.5s before + 1.5s after shutter), 3s to 5s = hold on the final still strip
       recorder.start();
-      for (let loop = 0; loop < 2; loop++) {
-        for (let f = 0; f < maxFrames; f++) {
-          const slice = [];
-          for (let s = 0; s < getPhotoCount(); s++) {
-            const burst = session.motionFrames[s];
-            slice[s] = (burst && burst.length) ? burst[f % burst.length] : session.photos[s];
+      const t0 = performance.now();
+      while (true) {
+        const elapsed = performance.now() - t0;
+        if (elapsed >= LIVE_VIDEO_MS) break;
+        const slice = [];
+        for (let s = 0; s < getPhotoCount(); s++) {
+          const burst = session.motionFrames[s];
+          if (elapsed < motionMs && burst && burst.length) {
+            slice[s] = burst[Math.min(burst.length - 1, Math.floor(elapsed / frameMs))];
+          } else {
+            slice[s] = session.photos[s];
           }
-          renderCompositeStrip(canvas, slice, true, true);
-          await new Promise(r => setTimeout(r, 240));
         }
+        renderCompositeStrip(canvas, slice, true, true);
+        await new Promise(r => setTimeout(r, 50));
       }
       recorder.stop();
+      await done;
     }
 
     function printPhotostrip() {
