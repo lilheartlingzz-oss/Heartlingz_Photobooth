@@ -11,8 +11,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js" defer></script>
   <style>
     :root {
       --bg-cream: #F5ECD9;
@@ -202,6 +200,15 @@
       gap: 5px; position: relative;
     }
 
+    .net-badge { display:inline-block; margin-top:3px; font-size:10px; font-weight:700; letter-spacing:.04em; padding:3px 9px; border-radius:999px; background:#E4F2E7; color:#1E6B34; }
+    .net-badge.warn { background:#FBEFD9; color:#8A5A00; }
+    .net-badge.off { background:#F7E1E1; color:#9E1B24; }
+    .storage-box { background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:14px; padding:12px 14px; margin:12px 0; }
+    .storage-box small { color:var(--text-muted); font-size:12px; line-height:1.5; display:block; }
+    .meter { height:8px; background:#EFE6D2; border-radius:99px; overflow:hidden; margin:8px 0; }
+    .meter-bar { height:100%; width:0; background:var(--accent); transition:width .3s; }
+    .meter-bar.warn { background:#C0392B; }
+    .chk { font-size:12px; margin:3px 0; }
     .mini-strip-graphic.custom {
       padding: 0; overflow: hidden; gap: 0; background: #EFE6D2; border-radius: 8px;
     }
@@ -589,6 +596,7 @@
       <div>
         <div class="brand-title">Heartlingz Photobooth</div>
         <div class="brand-sub">LUXURY KEEPSAKE STUDIO</div>
+        <div class="net-badge warn" id="netBadge">● checking…</div>
       </div>
     </div>
 
@@ -822,7 +830,7 @@
         <button class="owner-tab" onclick="showOwnerTab('tab56', this)">5–6. Guest Flow & Data</button>
         <button class="owner-tab" onclick="showOwnerTab('tab78', this)">7–8. Security & Counters</button>
         <button class="owner-tab" onclick="showOwnerTab('tabKeepsakes', this)">🖼️ Saved Keepsakes & Live Strips</button>
-        <button class="owner-tab" onclick="showOwnerTab('tabCloud', this)">☁️ Cloud & Payments</button>
+        <button class="owner-tab" onclick="showOwnerTab('tabCloud', this)">💳 Payments & Cloud (optional)</button>
       </div>
 
       <!-- TAB 1-2: EVENT, PAID KIOSK & CAMERA -->
@@ -1087,27 +1095,43 @@
           </div>
 
           <div class="setting-row">
-            <div class="setting-info"><label>Save Strips Automatically</label></div>
+            <div class="setting-info"><label>Save Keepsakes on this Tablet</label><small>Kept permanently until you delete them. Works with no internet.</small></div>
             <label class="switch"><input type="checkbox" id="setSaveStrips" onchange="saveSetting('saveStrips', this.checked)"><span class="slider-round"></span></label>
           </div>
-
           <div class="setting-row">
-            <div class="setting-info">
-              <label>Auto-Delete After</label>
-              <small id="autoDelLabel">30 days</small>
+            <div class="setting-info"><label>Also Save Live Motion</label><small>Needs more space. Turn off to save storage (still strips are always kept).</small></div>
+            <label class="switch"><input type="checkbox" id="setSaveMotion" onchange="saveSetting('saveMotion', this.checked)"><span class="slider-round"></span></label>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info"><label>Keep Screen Awake</label><small>Stops the tablet from sleeping during an event.</small></div>
+            <label class="switch"><input type="checkbox" id="setKeepAwake" onchange="saveSetting('keepAwake', this.checked); if(this.checked) requestWake();"><span class="slider-round"></span></label>
+          </div>
+
+          <div class="storage-box">
+            <div style="display:flex;justify-content:space-between;font-size:13px;"><b>Tablet storage</b><span id="storageMeterText">checking…</span></div>
+            <div class="meter"><div class="meter-bar" id="storageMeterBar"></div></div>
+            <small id="storagePersist"></small>
+          </div>
+
+          <div class="storage-box">
+            <b style="font-size:13px;">Backup</b>
+            <small id="backupInfo"></small>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
+              <button class="btn-secondary" style="flex:1;" onclick="exportBackupZip(false)">Download ZIP</button>
+              <button class="btn-secondary" style="flex:1;" onclick="exportBackupZip(true)">Share / Save to Drive</button>
+              <label class="btn-secondary" style="flex:1; cursor:pointer; text-align:center;">Import
+                <input type="file" accept=".zip,.json,application/zip,application/json" class="hidden" onchange="importBackup(event)">
+              </label>
             </div>
-            <input type="range" min="1" max="90" id="setAutoDeleteDays" oninput="document.getElementById('autoDelLabel').textContent=this.value+' days'" onchange="saveSetting('autoDeleteDays', Number(this.value))">
           </div>
 
-          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
-            <button class="btn-secondary" style="flex:1;" onclick="exportBackupJson()">Export Backup</button>
-            <label class="btn-secondary" style="flex:1; cursor:pointer;">
-              Import Backup
-              <input type="file" accept="application/json" class="hidden" onchange="importBackupJson(event)">
-            </label>
+          <div class="storage-box">
+            <b style="font-size:13px;">Offline readiness</b>
+            <div id="offlineChecks" style="margin:8px 0;"></div>
+            <button class="btn-secondary" onclick="prepareOffline()">Prepare for offline now</button>
           </div>
 
-          <button class="btn-primary" style="width:100%; background:#9E1B24;" onclick="clearAllKeepsakes()">Clear All Saved Keepsakes</button>
+          <button class="btn-primary" style="width:100%; background:#9E1B24;" onclick="clearAllKeepsakes()">Delete ALL Saved Keepsakes</button>
         </div>
       </div>
 
@@ -1121,10 +1145,10 @@
 
           <div class="setting-row">
             <div class="setting-info">
-              <label>Owner Access PIN</label>
-              <small>Change the starter PIN 1234 before public use. This is a local kiosk lock, not server-grade security.</small>
+              <label>Change Owner PIN</label>
+              <small>4 digits. Stored scrambled (hashed). After 5 wrong tries the keypad locks for a while.</small>
             </div>
-            <input type="password" maxlength="4" class="styled-input" style="max-width:110px; text-align:center;" id="setOwnerPin" oninput="if(this.value.length===4) saveSetting('ownerPin', this.value)">
+            <input type="password" inputmode="numeric" maxlength="4" placeholder="New PIN" class="styled-input" style="max-width:110px; text-align:center;" id="setOwnerPin" oninput="if(this.value.length===4) changeOwnerPin(this)">
           </div>
 
           <div class="setting-row">
@@ -1162,6 +1186,7 @@
             <span class="settings-card-title">Saved Strips & Live Photostrips</span>
             <span style="font-size:12px; color:var(--text-muted);" id="galleryCountLabel">0 keepsakes</span>
           </div>
+          <input id="keepSearch" class="styled-input" placeholder="Search by Keepsake Code (e.g. HLZ03)" oninput="renderKeepsakesGallery()" autocomplete="off">
           <div id="keepsakesGalleryGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:18px; margin-top:10px;"></div>
         </div>
       </div>
@@ -1170,8 +1195,17 @@
 
   <!-- CLOUD & PAYMENT SETTINGS -->
   <div id="tabCloud" class="hidden">
+    <div class="settings-card" style="margin-bottom:16px;">
+      <div class="settings-card-header"><span class="settings-card-title">Cloud Backup (optional)</span></div>
+      <div class="setting-row">
+        <div class="setting-info"><label>Sync keepsakes to my private cloud when online</label><small>Off by default. The booth works fully offline and keeps every keepsake on this tablet either way. Uploads that fail are retried automatically when internet returns.</small></div>
+        <label class="switch"><input type="checkbox" id="setCloudSync" onchange="setCloudSyncEnabled(this.checked)"><span class="slider-round"></span></label>
+      </div>
+      <div id="cloudPendingRow" style="font-size:12px;color:var(--text-muted);"></div>
+      <button class="btn-secondary" style="margin-top:8px;" onclick="syncPendingCloud(true)">Sync now</button>
+    </div>
     <div class="owner-grid-2">
-      <div class="settings-card">
+      <div class="settings-card" id="supabaseCard">
         <div class="settings-card-header"><span class="settings-card-title">Cloud Gallery Connection</span><span id="cloudStatus" style="font-size:12px;color:var(--text-muted);">Not connected</span></div>
         <p style="font-size:12px;color:var(--text-muted);line-height:1.6;">Connect your own Supabase project. Use the Project URL and publishable/anon key only. Never paste a service-role or secret key here.</p>
         <label class="control-label">SUPABASE PROJECT URL</label>
@@ -1208,7 +1242,7 @@
         <p style="font-size:12px;color:var(--text-muted);line-height:1.5;">The app displays your uploaded QR but does not automatically verify transfers. The attendant must confirm each payment in the payment app.</p>
       </div>
     </div>
-    <div class="settings-card" style="margin-top:16px;">
+    <div class="settings-card" style="margin-top:16px;" id="cloudGalleryCard">
       <div class="settings-card-header"><span class="settings-card-title">Private Cloud Keepsakes</span><span id="cloudGalleryCount" style="font-size:12px;color:var(--text-muted);">0 cloud items</span></div>
       <div id="cloudGalleryGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;"></div>
     </div>
@@ -1285,17 +1319,33 @@
   <div class="modal-backdrop" id="cashVoucherModal">
     <div class="modal-card">
       <div class="step-kicker">COUNTER CASH VOUCHER</div>
-      <h2 class="step-title" style="font-size:26px;">Cash Payment QR</h2>
-      <p class="step-subtitle">Print or display this QR at the counter. Guests scan this after paying cash.</p>
+      <h2 class="step-title" style="font-size:26px;">One-time Cash QR</h2>
+      <p class="step-subtitle">Show this QR to the guest after they pay cash. It works for <b>one</b> session only, then it is used up.</p>
 
-      <div style="background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:20px; padding:16px; margin:18px auto; width:210px; height:210px; display:flex; align-items:center; justify-content:center;">
+      <div style="background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:20px; padding:16px; margin:14px auto; width:210px; height:210px; display:flex; align-items:center; justify-content:center;">
         <canvas id="cashVoucherCanvas" width="180" height="180"></canvas>
       </div>
+      <div id="voucherCodeText" style="font-size:12px; font-weight:700; letter-spacing:.06em;"></div>
+      <div id="voucherCount" style="font-size:12px; color:var(--text-muted); margin:4px 0 8px;"></div>
+      <label style="font-size:12px; display:block; margin-bottom:10px;"><input type="checkbox" id="allowStaticVoucher" onchange="saveSetting('allowStaticVoucher', this.checked)"> Also accept the old reusable counter QR (not recommended)</label>
 
-      <div style="display:flex; gap:10px; justify-content:center;">
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
         <button class="btn-secondary" onclick="closeModal('cashVoucherModal')">Close</button>
-        <button class="btn-primary" onclick="downloadCashVoucherPng()">Download QR PNG</button>
+        <button class="btn-secondary" onclick="issueVoucher(true)">New voucher</button>
+        <button class="btn-primary" onclick="downloadCashVoucherPng()">Save PNG</button>
       </div>
+    </div>
+  </div>
+
+  <!-- FORCE CHANGE OF STARTER PIN -->
+  <div class="modal-backdrop" id="setPinModal">
+    <div class="modal-card">
+      <div class="step-kicker">SECURITY</div>
+      <h2 class="step-title" style="font-size:26px;">Set your Owner PIN</h2>
+      <p class="step-subtitle">The starter PIN 1234 is public. Choose your own 4-digit PIN to continue.</p>
+      <input id="newPin1" type="password" inputmode="numeric" maxlength="4" class="styled-input" placeholder="New PIN" style="text-align:center;">
+      <input id="newPin2" type="password" inputmode="numeric" maxlength="4" class="styled-input" placeholder="Repeat PIN" style="text-align:center; margin-top:8px;">
+      <div style="margin-top:14px;"><button class="btn-primary" onclick="saveFirstPin()">Save PIN</button></div>
     </div>
   </div>
 
@@ -1303,7 +1353,6 @@
     <img id="printImageTarget" style="width:100%; height:100%; object-fit:contain;">
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
     const STICKER_OPTIONS = ['👑', '🕶️', '🍒', '🎀', '💖', '✨', '🫶', '♥️', '🌸', '🥀', '🌷'];
 
@@ -1351,10 +1400,17 @@
       welcomeTitle: 'Welcome to Heartlingz',
       privacyNote: true,
       saveStrips: true,
-      autoDeleteDays: 30,
-      ownerPin: '1234',
+      saveMotion: true,
+      keepAwake: true,
+      ownerPinHash: '',
+      pinIsDefault: false,
       longPressOwner: false,
-      showCodeLine: true
+      showCodeLine: true,
+      cloudSyncEnabled: false,
+      vouchers: [],
+      allowStaticVoucher: false,
+      lastBackupAt: 0,
+      keepsSinceBackup: 0
     };
 
     // Performance: Reusable offscreen capture canvas (prevents GC stutter during motion capture)
@@ -1365,12 +1421,7 @@
 
     let settings = loadSettings();
     let counters = JSON.parse(localStorage.getItem('hlz_counters') || '{"strips":0,"prints":0}');
-    let savedKeepsakes = [];
-    try {
-      savedKeepsakes = JSON.parse(localStorage.getItem('hlz_keepsakes') || '[]');
-    } catch {
-      savedKeepsakes = [];
-    }
+    let keepMeta = [];   // light list of saved keepsakes (full data lives in IndexedDB)
 
     let session = {
       id: generateKeepsakeId(),
@@ -1408,17 +1459,17 @@
     }
 
     // Performance: Debounced storage write so sliders/typing never block the UI thread
+    function persistSettingsQuiet() {
+      settings._savedAt = Date.now();
+      let lsOk = true;
+      try { localStorage.setItem('hlz_settings_v2', JSON.stringify(settings)); }
+      catch { lsOk = false; try { localStorage.removeItem('hlz_settings_v2'); } catch {} }
+      return kvSet('settings', settings).then(() => true).catch(() => lsOk);
+    }
     function saveSettingsToStorage(immediate = false) {
       applySettingsToUI();
       clearTimeout(saveSettingsTimer);
-      const commit = () => {
-        try {
-          localStorage.setItem('hlz_settings_v2', JSON.stringify(settings));
-          showToast('Saved automatically');
-        } catch {
-          showToast('Storage full — clear old keepsakes');
-        }
-      };
+      const commit = () => persistSettingsQuiet().then(ok => showToast(ok ? 'Saved automatically' : '⚠ Could not save settings — storage full'));
       if (immediate) commit();
       else saveSettingsTimer = setTimeout(commit, 300);
     }
@@ -1529,9 +1580,13 @@
         document.getElementById('setWelcomeTitle').value = settings.welcomeTitle;
         document.getElementById('setPrivacyNote').checked = settings.privacyNote;
         document.getElementById('setSaveStrips').checked = settings.saveStrips;
-        document.getElementById('setAutoDeleteDays').value = settings.autoDeleteDays;
-        document.getElementById('autoDelLabel').textContent = `${settings.autoDeleteDays} days`;
-        document.getElementById('setOwnerPin').value = settings.ownerPin;
+        document.getElementById('setSaveMotion').checked = settings.saveMotion !== false;
+        document.getElementById('setKeepAwake').checked = settings.keepAwake !== false;
+        document.getElementById('setCloudSync').checked = !!settings.cloudSyncEnabled;
+        document.getElementById('allowStaticVoucher').checked = !!settings.allowStaticVoucher;
+        document.getElementById('supabaseCard').style.display = settings.cloudSyncEnabled ? '' : 'none';
+        document.getElementById('cloudGalleryCard').style.display = settings.cloudSyncEnabled ? '' : 'none';
+        updatePrivacyText();
         document.getElementById('setLongPressOwner').checked = settings.longPressOwner;
 
         document.getElementById('statStripsCount').textContent = counters.strips;
@@ -1618,7 +1673,7 @@
       ctx.font = 'bold 13px Arial';
       ctx.fillText('QR library unavailable', 110, 105);
       ctx.font = '11px Arial';
-      ctx.fillText('Connect to internet and reload', 110, 125);
+      ctx.fillText('Data → Prepare for offline', 110, 125);
       return c.toDataURL('image/png');
     }
 
@@ -1655,6 +1710,57 @@
       goToStep(1);
     }
 
+    function newVoucherCode() {
+      const alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const a = new Uint8Array(8);
+      crypto.getRandomValues(a);
+      return 'HEARTLINGZ-CASH-' + Array.from(a, x => alpha[x % alpha.length]).join('');
+    }
+    let currentVoucher = null;
+    function issueVoucher(force) {
+      settings.vouchers = settings.vouchers || [];
+      let v = force ? null : settings.vouchers.find(x => !x.usedAt);
+      if (!v) {
+        v = { code: newVoucherCode(), createdAt: new Date().toISOString(), usedAt: null };
+        settings.vouchers.push(v);
+        if (settings.vouchers.length > 500) settings.vouchers = settings.vouchers.filter(x => !x.usedAt).concat(settings.vouchers.filter(x => x.usedAt).slice(-200));
+        persistSettingsQuiet();
+      }
+      currentVoucher = v;
+      drawVoucher();
+    }
+    async function drawVoucher() {
+      const canvas = document.getElementById('cashVoucherCanvas');
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, 180, 180);
+      document.getElementById('voucherCodeText').textContent = currentVoucher ? currentVoucher.code.replace('HEARTLINGZ-CASH-', 'CODE ') : '';
+      document.getElementById('voucherCount').textContent = `Unused vouchers: ${(settings.vouchers || []).filter(x => !x.usedAt).length}`;
+      if (!currentVoucher) return;
+      const ok = await ensureLib('qrious');
+      if (!ok) {
+        ctx.fillStyle = '#651326'; ctx.font = 'bold 12px Arial'; ctx.textAlign = 'center';
+        ctx.fillText('QR library not saved yet.', 90, 80);
+        ctx.font = '11px Arial';
+        ctx.fillText('Go online once, then', 90, 100);
+        ctx.fillText('Data → Prepare for offline', 90, 116);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => { ctx.clearRect(0, 0, 180, 180); ctx.drawImage(img, 0, 0, 180, 180); };
+      img.src = generateDefaultQrDataUrl(currentVoucher.code);
+    }
+    function redeemVoucher(data) {
+      const v = (settings.vouchers || []).find(x => x.code === data);
+      if (v) {
+        if (v.usedAt) return 'used';
+        v.usedAt = new Date().toISOString();
+        persistSettingsQuiet();
+        return 'ok';
+      }
+      if (settings.allowStaticVoucher && data === settings.cashVoucherCode) return 'ok';
+      return 'invalid';
+    }
+
     async function openPayByCashScanner() {
       document.getElementById('payCashModal').classList.add('open');
       const video = document.getElementById('qrScannerVideo');
@@ -1662,8 +1768,14 @@
       status.textContent = 'Starting camera to scan cash counter QR...';
 
       try {
+        let detector = null;
+        if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch {} }
+        if (!detector && !(await ensureLib('jsqr'))) {
+          status.textContent = 'QR scanner not saved for offline use yet. Ask the owner: Data → Prepare for offline.';
+          return;
+        }
         qrScanStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: settings.cameraFacing, width: { ideal: 480 }, height: { ideal: 480 } }
+          video: { facingMode: settings.cameraFacing, width: { ideal: 640 }, height: { ideal: 480 } }
         });
         video.srcObject = qrScanStream;
         await video.play();
@@ -1673,25 +1785,38 @@
         scanCanvas.width = 320;
         scanCanvas.height = 320;
         const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+        let busy = false;
 
-        // Performance: Scan at ~6 FPS instead of 60 FPS so tablet CPU stays cool
-        qrScanTimer = setInterval(() => {
-          if (!qrScanStream || video.readyState !== video.HAVE_ENOUGH_DATA) return;
-          scanCtx.drawImage(video, 0, 0, 320, 320);
-          const imgData = scanCtx.getImageData(0, 0, 320, 320);
-          if (window.jsQR) {
-            const code = jsQR(imgData.data, 320, 320, { inversionAttempts: 'dontInvert' });
-            if (code && code.data) {
-              if (code.data.includes('HEARTLINGZ-CASH')) {
+        // Performance: scan at ~6 FPS so the tablet stays cool
+        qrScanTimer = setInterval(async () => {
+          if (busy || !qrScanStream || video.readyState !== video.HAVE_ENOUGH_DATA) return;
+          busy = true;
+          try {
+            let text = null;
+            if (detector) {
+              const found = await detector.detect(video);
+              text = found && found[0] ? found[0].rawValue : null;
+            } else {
+              scanCtx.drawImage(video, 0, 0, 320, 320);
+              const imgData = scanCtx.getImageData(0, 0, 320, 320);
+              const code = jsQR(imgData.data, 320, 320, { inversionAttempts: 'dontInvert' });
+              text = code && code.data ? code.data : null;
+            }
+            if (text) {
+              const result = redeemVoucher(text);
+              if (result === 'ok') {
                 session.sessionType = 'paid'; session.paymentMethod = 'cash';
                 closeCashScanner();
-                showToast('Cash QR Voucher Accepted!');
+                showToast('Cash voucher accepted!');
                 goToStep(1);
+              } else if (result === 'used') {
+                status.textContent = 'This voucher was already used. Please ask the attendant for a new one.';
               } else {
-                status.textContent = 'Invalid QR detected. Please scan the official cash counter QR.';
+                status.textContent = 'Invalid QR. Please scan the official cash voucher from the attendant.';
               }
             }
-          }
+          } catch {}
+          busy = false;
         }, 160);
       } catch {
         status.textContent = 'Camera unavailable. Please check permissions.';
@@ -1709,11 +1834,7 @@
 
     function showCashVoucherModal() {
       document.getElementById('cashVoucherModal').classList.add('open');
-      const canvas = document.getElementById('cashVoucherCanvas');
-      const ctx = canvas.getContext('2d');
-      const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, 180, 180);
-      img.src = generateDefaultQrDataUrl(settings.cashVoucherCode);
+      issueVoucher(false);
     }
 
     function downloadCashVoucherPng() {
@@ -2321,7 +2442,7 @@
         img.onload = () => {
           try { cf.layout = analyzeFrameSource(img, img.naturalWidth, img.naturalHeight); } catch (e) { console.warn('Frame scan failed', e); }
           delete frameLayoutBusy[cf.id];
-          try { localStorage.setItem('hlz_settings_v2', JSON.stringify(settings)); } catch {}
+          persistSettingsQuiet();
           refreshFrameDependentUI();
           resolve(cf.layout || null);
         };
@@ -2550,35 +2671,24 @@
       counters.strips++;
       localStorage.setItem('hlz_counters', JSON.stringify(counters));
 
-      const stillCanvas = document.createElement('canvas');
-      stillCanvas.width = 320;
-      stillCanvas.height = 960;
-      renderCompositeStrip(stillCanvas, session.photos, true, true);
-      const stillUrl = stillCanvas.toDataURL('image/jpeg', 0.85);
-
       if (settings.saveStrips) {
-        savedKeepsakes.unshift({
+        const stillCanvas = document.createElement('canvas');
+        stillCanvas.width = 600;
+        stillCanvas.height = 1800;
+        renderCompositeStrip(stillCanvas, session.photos, true, true);
+        saveKeepsake({
           id: session.id,
-          createdAt: new Date().toISOString(),
-          stillUrl,
-          motionFrames: session.motionFrames,
-          photos: session.photos,
+          photos: session.photos.slice(),
+          motionFrames: session.motionFrames.map(a => a ? a.slice() : []),
           caption: session.caption,
           paletteId: session.paletteId,
           frameId: session.selectedFrameId,
-          stickers: session.stickers,
-          filter: session.filter
-        });
-        // Keep last 12 keepsakes in localStorage so quota never freezes browser
-        try {
-          localStorage.setItem('hlz_keepsakes', JSON.stringify(savedKeepsakes.slice(0, 3)));
-        } catch {
-          savedKeepsakes = savedKeepsakes.slice(0, 2);
-          try { localStorage.setItem('hlz_keepsakes', JSON.stringify(savedKeepsakes)); } catch {}
-        }
+          stickers: JSON.parse(JSON.stringify(session.stickers || [])),
+          filter: session.filter,
+          sessionType: session.sessionType || 'unspecified',
+          paymentMethod: session.paymentMethod || 'unspecified'
+        }, stillCanvas);
       }
-
-      if (window.heartlingzSupabase) cloudUploadKeepsake(stillUrl, session).catch(err => { console.warn(err); showToast('Saved on tablet; cloud upload failed'); });
       goToStep(4);
     }
 
@@ -2618,26 +2728,41 @@
       a.click();
     }
 
+    // Pick the best video format this device can record: MP4 first, WebM only as a last resort.
+    function pickVideoFormat() {
+      const tries = [
+        ['video/mp4;codecs=avc1.640028', 'mp4'], ['video/mp4;codecs=avc1.42E01E', 'mp4'],
+        ['video/mp4;codecs=avc1', 'mp4'], ['video/mp4', 'mp4'],
+        ['video/webm;codecs=vp9', 'webm'], ['video/webm', 'webm']
+      ];
+      if (!window.MediaRecorder) return null;
+      for (const [mime, ext] of tries) { if (MediaRecorder.isTypeSupported(mime)) return { mime, ext }; }
+      return null;
+    }
+
     async function downloadLivePhotostrip() {
-      showToast('Rendering Live Photostrip...');
+      const fmt = pickVideoFormat();
+      if (!fmt) { showToast('This browser cannot record video. Update Chrome.'); return; }
+      showToast(fmt.ext === 'mp4' ? 'Rendering Live Photostrip (MP4)...' : 'Rendering Live Photostrip...');
       const canvas = document.createElement('canvas');
-      canvas.width = 320;
-      canvas.height = 960;
+      canvas.width = 432;
+      canvas.height = 1296;
 
       const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
       const stream = canvas.captureStream(8);
-      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const recorder = new MediaRecorder(stream, { mimeType: fmt.mime, videoBitsPerSecond: 4000000 });
       const chunks = [];
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
       recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'video/webm' });
+        const blob = new Blob(chunks, { type: fmt.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${session.id}-Live-Photostrip.webm`;
+        a.download = `${session.id}-Live-Photostrip.${fmt.ext}`;
         a.click();
-        showToast('Live Photostrip downloaded!');
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        showToast(fmt.ext === 'mp4' ? 'Live Photostrip (MP4) downloaded!' : 'Downloaded as WebM: this browser cannot make MP4');
       };
 
       recorder.start();
@@ -2672,6 +2797,7 @@
 
     function finishGuestSession() {
       clearInterval(liveAnimTimer);
+      revokeSessionUrls();
       stopCameraStream();
       session = {
         id: generateKeepsakeId(),
@@ -2860,106 +2986,21 @@
         });
       } else if (sec === 'data') {
         Object.assign(settings, {
-          saveStrips: true, autoDeleteDays: 30
+          saveStrips: true, saveMotion: true, keepAwake: true
         });
       } else if (sec === 'security') {
         Object.assign(settings, {
-          ownerPin: '1234', longPressOwner: false
+          ownerPinHash: '', ownerPin: '1234', longPressOwner: false
         });
       }
       saveSettingsToStorage(true);
+      if (sec === 'security') ensurePinHash();
     }
 
     function testCameraInOwner() {
       switchToGuest();
       goToStep(2);
       startCamera();
-    }
-
-    function renderKeepsakesGallery() {
-      const grid = document.getElementById('keepsakesGalleryGrid');
-      document.getElementById('galleryCountLabel').textContent = `${savedKeepsakes.length} keepsakes`;
-      grid.innerHTML = '';
-
-      if (!savedKeepsakes.length) {
-        grid.innerHTML = '<p style="font-size:13px; color:var(--text-muted);">No keepsakes saved yet.</p>';
-        return;
-      }
-
-      savedKeepsakes.forEach((item, idx) => {
-        const card = document.createElement('div');
-        card.style.cssText = 'background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:18px; padding:14px; text-align:center;';
-        card.innerHTML = `
-          <img src="${item.stillUrl}" loading="lazy" style="width:120px; border-radius:10px; box-shadow:0 4px 12px rgba(0,0,0,0.08);">
-          <div style="font-weight:700; font-size:13px; margin-top:8px;">${item.id}</div>
-          <div style="font-size:11px; color:var(--text-muted);">${new Date(item.createdAt).toLocaleString()}</div>
-          <div style="display:flex; gap:6px; justify-content:center; margin-top:10px;">
-            <button class="btn-secondary" style="padding:6px 10px; font-size:11px;" onclick="reprintSavedItem(${idx})">Reprint</button>
-            <button class="btn-gold" style="padding:6px 10px; font-size:11px;" onclick="playSavedLiveStrip(${idx})">▶ Live Strip</button>
-          </div>
-        `;
-        grid.appendChild(card);
-      });
-    }
-
-    function reprintSavedItem(idx) {
-      const item = savedKeepsakes[idx];
-      if (!item) return;
-      document.getElementById('printImageTarget').src = item.stillUrl;
-      counters.prints++;
-      localStorage.setItem('hlz_counters', JSON.stringify(counters));
-      window.print();
-    }
-
-    function playSavedLiveStrip(idx) {
-      const item = savedKeepsakes[idx];
-      if (!item) return;
-      session.photos = item.photos || [];
-      session.motionFrames = item.motionFrames || [];
-      session.caption = item.caption || 'HEARTLINGZ';
-      session.paletteId = item.paletteId || 'cream';
-      session.selectedFrameId = item.frameId || 'classic';
-      session.stickers = item.stickers || [];
-      session.filter = item.filter || 'none';
-      session.id = item.id;
-      switchToGuest();
-      goToStep(4);
-      setFinalPreviewMode('live');
-    }
-
-    function exportBackupJson() {
-      const blob = new Blob([JSON.stringify({ settings, counters, savedKeepsakes })], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `Heartlingz-Backup-${settings.eventDate}.json`;
-      a.click();
-    }
-
-    function importBackupJson(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = e => {
-        try {
-          const data = JSON.parse(e.target.result);
-          if (data.settings) settings = { ...DEFAULT_SETTINGS, ...data.settings };
-          if (data.counters) counters = data.counters;
-          if (data.savedKeepsakes) savedKeepsakes = data.savedKeepsakes;
-          saveSettingsToStorage(true);
-          showToast('Backup restored!');
-        } catch {
-          showToast('Invalid backup file');
-        }
-      };
-      reader.readAsText(file);
-    }
-
-    function clearAllKeepsakes() {
-      if (!confirm('Delete all saved photostrips and live motion keepsakes?')) return;
-      savedKeepsakes = [];
-      localStorage.setItem('hlz_keepsakes', '[]');
-      renderKeepsakesGallery();
-      showToast('All keepsakes cleared');
     }
 
     // Supabase cloud gallery: private bucket + owner-authenticated uploads.
@@ -2979,7 +3020,7 @@
       const url = document.getElementById('supabaseUrlInput').value.trim().replace(/\/$/, '');
       const key = document.getElementById('supabaseKeyInput').value.trim();
       if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url) || !key) { cloudMsg('Enter a valid Supabase project URL and publishable/anon key.'); return; }
-      if (!window.supabase || !window.supabase.createClient) { cloudMsg('Supabase library did not load. Connect to the internet and reload.'); return; }
+      if (!(await ensureLib('supabase'))) { cloudMsg('Supabase library did not load. Connect to the internet and try again.'); return; }
       settings.supabaseUrl = url; settings.supabaseAnonKey = key; saveSettingsToStorage(true);
       heartlingzSupabase = window.supabase.createClient(url, key);
       window.heartlingzSupabase = heartlingzSupabase;
@@ -2997,21 +3038,20 @@
       if (heartlingzSupabase) await heartlingzSupabase.auth.signOut();
       cloudUser = null; updateCloudStatus(); cloudMsg('Signed out. Local tablet saving remains available.');
     }
-    async function cloudUploadKeepsake(dataUrl, currentSession) {
-      if (!heartlingzSupabase || !cloudUser) return;
-      const blob = await (await fetch(dataUrl)).blob();
-      const path = `${cloudUser.id}/${currentSession.id}.jpg`;
+    async function cloudUploadKeepsake(source, meta) {
+      if (!heartlingzSupabase || !cloudUser) throw new Error('not signed in');
+      const blob = (typeof source === 'string') ? await (await fetch(source)).blob() : source;
+      const path = `${cloudUser.id}/${meta.id}.jpg`;
       const { error: uploadError } = await heartlingzSupabase.storage.from('heartlingz-keepsakes').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
       if (uploadError) throw uploadError;
       const { error: rowError } = await heartlingzSupabase.from('keepsakes').upsert({
-        id: currentSession.id, owner_id: cloudUser.id, storage_path: path,
+        id: meta.id, owner_id: cloudUser.id, storage_path: path,
         event_name: settings.eventName || 'Heartlingz Photobooth',
-        session_type: currentSession.sessionType || 'unspecified',
-        payment_method: currentSession.paymentMethod || 'unspecified',
-        created_at: new Date().toISOString()
+        session_type: meta.sessionType || 'unspecified',
+        payment_method: meta.paymentMethod || 'unspecified',
+        created_at: meta.createdAt || new Date().toISOString()
       });
       if (rowError) throw rowError;
-      showToast('Keepsake backed up to private cloud');
     }
     async function refreshCloudGallery() {
       const grid = document.getElementById('cloudGalleryGrid'); if (!grid) return;
@@ -3034,12 +3074,594 @@
       if (!data.length) grid.innerHTML = '<p style="font-size:12px;color:var(--text-muted);">No cloud keepsakes yet. Finish a session after connecting.</p>';
     }
     async function restoreCloudConnection() {
-      if (!settings.supabaseUrl || !settings.supabaseAnonKey || !window.supabase) return;
+      if (!settings.cloudSyncEnabled || !settings.supabaseUrl || !settings.supabaseAnonKey || !navigator.onLine) return;
+      if (!(await ensureLib('supabase'))) return;
       heartlingzSupabase = window.supabase.createClient(settings.supabaseUrl, settings.supabaseAnonKey);
       window.heartlingzSupabase = heartlingzSupabase;
       const { data } = await heartlingzSupabase.auth.getSession();
       cloudUser = data.session?.user || null;
       updateCloudStatus();
+    }
+
+    // =====================================================================
+    // V5: PERMANENT STORAGE (IndexedDB), OFFLINE LIBS, BACKUP, PIN, CLOUD QUEUE
+    // =====================================================================
+    const DB_NAME = 'heartlingz_db';
+    let _dbPromise = null;
+    function openDB() {
+      if (_dbPromise) return _dbPromise;
+      _dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('data')) db.createObjectStore('data', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => { _dbPromise = null; reject(req.error); };
+      });
+      return _dbPromise;
+    }
+    function idbRun(stores, mode, fn) {
+      return openDB().then(db => new Promise((resolve, reject) => {
+        const tx = db.transaction(stores, mode);
+        let out;
+        try { out = fn(tx); } catch (e) { reject(e); return; }
+        tx.oncomplete = () => resolve(out && 'result' in out ? out.result : undefined);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('Storage write aborted (disk full?)'));
+      }));
+    }
+    const kvGet = key => idbRun('kv', 'readonly', tx => tx.objectStore('kv').get(key));
+    const kvSet = (key, val) => idbRun('kv', 'readwrite', tx => { tx.objectStore('kv').put(val, key); });
+    const keepAllMeta = () => idbRun('meta', 'readonly', tx => tx.objectStore('meta').getAll()).then(a => (a || []).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt))));
+    const keepGetData = id => idbRun('data', 'readonly', tx => tx.objectStore('data').get(id));
+    const keepMetaPut = meta => idbRun('meta', 'readwrite', tx => { tx.objectStore('meta').put(meta); });
+    const keepPut = (meta, data) => idbRun(['meta', 'data'], 'readwrite', tx => { tx.objectStore('meta').put(meta); tx.objectStore('data').put(data); });
+    const keepDelete = id => idbRun(['meta', 'data'], 'readwrite', tx => { tx.objectStore('meta').delete(id); tx.objectStore('data').delete(id); });
+    const keepClear = () => idbRun(['meta', 'data'], 'readwrite', tx => { tx.objectStore('meta').clear(); tx.objectStore('data').clear(); });
+
+    const canvasToBlob = (canvas, type, q) => new Promise(r => canvas.toBlob(b => r(b), type, q));
+    async function dataUrlToBlob(u) { return u ? (await fetch(u)).blob() : null; }
+    function escapeHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+    function fmtBytes(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(0) + ' KB'; if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB'; return (n / 1073741824).toFixed(2) + ' GB'; }
+
+    async function makeThumb(stillBlob) {
+      const bmp = await createImageBitmap(stillBlob);
+      const c = document.createElement('canvas'); c.width = 200; c.height = 600;
+      c.getContext('2d').drawImage(bmp, 0, 0, 200, 600);
+      return canvasToBlob(c, 'image/jpeg', 0.8);
+    }
+
+    async function saveKeepsake(snap, stillCanvas) {
+      try {
+        const still = await canvasToBlob(stillCanvas, 'image/jpeg', 0.95);
+        const thumb = await makeThumb(still);
+        const photos = await Promise.all(snap.photos.map(dataUrlToBlob));
+        let motion = [];
+        if (settings.saveMotion !== false) {
+          motion = await Promise.all(snap.motionFrames.map(arr => Promise.all((arr || []).map(dataUrlToBlob))));
+        }
+        const flat = motion.reduce((t, a) => t.concat(a || []), []);
+        const bytes = still.size + thumb.size + photos.reduce((t, b) => t + (b ? b.size : 0), 0) + flat.reduce((t, b) => t + b.size, 0);
+        const meta = {
+          id: snap.id, createdAt: new Date().toISOString(), caption: snap.caption, paletteId: snap.paletteId,
+          frameId: snap.frameId, stickers: snap.stickers, filter: snap.filter, sessionType: snap.sessionType,
+          paymentMethod: snap.paymentMethod, thumb, bytes, hasMotion: flat.length > 0, photoCount: photos.length, cloudSynced: false
+        };
+        await keepPut(meta, { id: snap.id, still, photos, motion });
+        keepMeta = [meta].concat(keepMeta.filter(m => m.id !== meta.id));
+        settings.keepsSinceBackup = (settings.keepsSinceBackup || 0) + 1;
+        persistSettingsQuiet();
+        scheduleCloudSync();
+        const est = await storageEstimate();
+        if (est && est.quota && est.usage / est.quota > 0.8) showToast('⚠ Tablet storage is almost full. Back up and delete old keepsakes.');
+      } catch (err) {
+        console.warn('Keepsake save failed', err);
+        showToast('⚠ Could not save this keepsake: storage may be full');
+      }
+    }
+
+    async function storageEstimate() {
+      try { return navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch { return null; }
+    }
+    async function updateStorageMeter() {
+      const txt = document.getElementById('storageMeterText');
+      if (!txt) return;
+      const est = await storageEstimate();
+      const total = keepMeta.reduce((t, m) => t + (m.bytes || 0), 0);
+      const lbl = document.getElementById('galleryCountLabel');
+      if (lbl) lbl.textContent = `${keepMeta.length} keepsakes · ${fmtBytes(total)}`;
+      const bar = document.getElementById('storageMeterBar');
+      if (est && est.quota) {
+        const pct = Math.min(100, est.usage / est.quota * 100);
+        txt.textContent = `${fmtBytes(est.usage)} of ${fmtBytes(est.quota)} used`;
+        bar.style.width = Math.max(1, pct) + '%';
+        bar.classList.toggle('warn', pct >= 80);
+      } else {
+        txt.textContent = `${keepMeta.length} keepsakes · ${fmtBytes(total)}`;
+      }
+      let persisted = false;
+      try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; } catch {}
+      const ps = document.getElementById('storagePersist');
+      if (ps) ps.textContent = `${keepMeta.length} keepsakes saved (${fmtBytes(total)}). ` + (persisted
+        ? 'Protected: the tablet will not clear them automatically.'
+        : 'Not yet protected from automatic clean-up. Install the app to your home screen to get protection, and keep a backup.');
+    }
+
+    async function migrateLegacyKeepsakes() {
+      let arr = [];
+      try { arr = JSON.parse(localStorage.getItem('hlz_keepsakes') || '[]'); } catch {}
+      if (!arr.length) { try { localStorage.removeItem('hlz_keepsakes'); } catch {} return; }
+      for (const it of arr) {
+        try {
+          const still = await dataUrlToBlob(it.stillUrl);
+          const photos = await Promise.all((it.photos || []).map(dataUrlToBlob));
+          const motion = await Promise.all((it.motionFrames || []).map(a => Promise.all((a || []).map(dataUrlToBlob))));
+          const flat = motion.reduce((t, a) => t.concat(a || []), []);
+          const meta = {
+            id: it.id, createdAt: it.createdAt || new Date().toISOString(), caption: it.caption, paletteId: it.paletteId, frameId: it.frameId,
+            stickers: it.stickers || [], filter: it.filter || 'none', sessionType: 'unspecified', paymentMethod: 'unspecified', thumb: still,
+            bytes: (still ? still.size : 0) + photos.reduce((t, b) => t + (b ? b.size : 0), 0) + flat.reduce((t, b) => t + b.size, 0),
+            hasMotion: flat.length > 0, photoCount: photos.length, cloudSynced: false
+          };
+          await keepPut(meta, { id: it.id, still, photos, motion });
+        } catch (e) { console.warn('migrate', e); }
+      }
+      try { localStorage.removeItem('hlz_keepsakes'); } catch {}
+    }
+
+    // ----- Keepsake gallery -----
+    let galleryUrls = [];
+    let sessionUrls = [];
+    function revokeSessionUrls() { sessionUrls.forEach(u => URL.revokeObjectURL(u)); sessionUrls = []; }
+    function renderKeepsakesGallery() {
+      const grid = document.getElementById('keepsakesGalleryGrid');
+      galleryUrls.forEach(u => URL.revokeObjectURL(u)); galleryUrls = [];
+      const q = (document.getElementById('keepSearch').value || '').trim().toLowerCase();
+      const list = keepMeta.filter(m => !q || String(m.id).toLowerCase().includes(q));
+      const total = keepMeta.reduce((t, m) => t + (m.bytes || 0), 0);
+      document.getElementById('galleryCountLabel').textContent = `${keepMeta.length} keepsakes · ${fmtBytes(total)}`;
+      grid.innerHTML = '';
+      if (!list.length) {
+        grid.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">${keepMeta.length ? 'No keepsake matches that code.' : 'No keepsakes saved yet.'}</p>`;
+        return;
+      }
+      list.forEach(m => {
+        const url = URL.createObjectURL(m.thumb); galleryUrls.push(url);
+        const card = document.createElement('div');
+        card.style.cssText = 'background:#FFFFFF; border:1.5px solid var(--border-soft); border-radius:18px; padding:14px; text-align:center;';
+        card.innerHTML = `
+          <img src="${url}" style="width:120px; border-radius:10px; box-shadow:0 4px 12px rgba(0,0,0,0.08);">
+          <div style="font-weight:700; font-size:13px; margin-top:8px;">${escapeHtml(m.id)}</div>
+          <div style="font-size:11px; color:var(--text-muted);">${new Date(m.createdAt).toLocaleString()} · ${fmtBytes(m.bytes || 0)}${m.cloudSynced ? ' · ☁' : ''}</div>
+          <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:10px;" data-id="${escapeHtml(m.id)}">
+            <button class="btn-secondary" style="padding:6px 10px; font-size:11px;" data-act="print">Reprint</button>
+            <button class="btn-secondary" style="padding:6px 10px; font-size:11px;" data-act="save">Save</button>
+            ${m.hasMotion ? '<button class="btn-gold" style="padding:6px 10px; font-size:11px;" data-act="live">▶ Live</button>' : ''}
+            <button class="btn-secondary" style="padding:6px 10px; font-size:11px; color:#9E1B24;" data-act="del">Delete</button>
+          </div>`;
+        grid.appendChild(card);
+      });
+    }
+    document.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('#keepsakesGalleryGrid button[data-act]');
+      if (!b) return;
+      const id = b.parentElement.dataset.id;
+      const act = b.dataset.act;
+      if (act === 'print') reprintSavedItem(id);
+      else if (act === 'save') downloadSavedItem(id);
+      else if (act === 'live') playSavedLiveStrip(id);
+      else if (act === 'del') deleteSavedItem(id);
+    });
+
+    async function reprintSavedItem(id) {
+      const d = await keepGetData(id);
+      if (!d) return;
+      const url = URL.createObjectURL(d.still);
+      const img = document.getElementById('printImageTarget');
+      img.onload = () => { window.print(); setTimeout(() => URL.revokeObjectURL(url), 5000); };
+      img.src = url;
+      counters.prints++;
+      localStorage.setItem('hlz_counters', JSON.stringify(counters));
+    }
+    async function downloadSavedItem(id) {
+      const d = await keepGetData(id);
+      if (!d) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(d.still);
+      a.download = `${id}-Photostrip.jpg`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    async function playSavedLiveStrip(id) {
+      const d = await keepGetData(id);
+      const m = keepMeta.find(x => x.id === id);
+      if (!d || !m) return;
+      revokeSessionUrls();
+      const mk = b => { const u = URL.createObjectURL(b); sessionUrls.push(u); return u; };
+      session.photos = (d.photos || []).map(mk);
+      session.motionFrames = (d.motion || []).map(a => (a || []).map(mk));
+      session.caption = m.caption || 'HEARTLINGZ';
+      session.paletteId = m.paletteId || 'cream';
+      session.selectedFrameId = m.frameId || 'classic';
+      session.stickers = m.stickers || [];
+      session.filter = m.filter || 'none';
+      session.id = m.id;
+      switchToGuest();
+      goToStep(4);
+      setFinalPreviewMode('live');
+    }
+    async function deleteSavedItem(id) {
+      if (!confirm(`Delete keepsake ${id} permanently? This cannot be undone.`)) return;
+      await keepDelete(id);
+      keepMeta = keepMeta.filter(m => m.id !== id);
+      renderKeepsakesGallery(); updateStorageMeter();
+      showToast('Keepsake deleted');
+    }
+    async function clearAllKeepsakes() {
+      if (!keepMeta.length) { showToast('Nothing to delete'); return; }
+      if (!confirm(`Delete ALL ${keepMeta.length} saved keepsakes permanently?\n\nTip: use "Download ZIP" first if you want a copy.`)) return;
+      if (!confirm('Really delete everything? This cannot be undone.')) return;
+      await keepClear();
+      keepMeta = [];
+      renderKeepsakesGallery(); updateStorageMeter();
+      showToast('All keepsakes deleted');
+    }
+
+    // ----- ZIP backup (no external library) -----
+    const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+    function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+    class ZipWriter {
+      constructor() { this.parts = []; this.central = []; this.offset = 0; }
+      async add(name, data) {
+        const blob = data instanceof Blob ? data : new Blob([data]);
+        const u8 = new Uint8Array(await blob.arrayBuffer());
+        const crc = crc32(u8);
+        const nameB = new TextEncoder().encode(name);
+        const now = new Date();
+        const dt = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+        const tm = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+        const h = new DataView(new ArrayBuffer(30));
+        h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+        h.setUint16(10, tm, true); h.setUint16(12, dt, true); h.setUint32(14, crc, true);
+        h.setUint32(18, u8.length, true); h.setUint32(22, u8.length, true); h.setUint16(26, nameB.length, true); h.setUint16(28, 0, true);
+        this.parts.push(h.buffer, nameB, blob);
+        this.central.push({ nameB, crc, size: u8.length, offset: this.offset, tm, dt });
+        this.offset += 30 + nameB.length + u8.length;
+      }
+      finish() {
+        const cd = []; let cdSize = 0;
+        for (const e of this.central) {
+          const h = new DataView(new ArrayBuffer(46));
+          h.setUint32(0, 0x02014b50, true); h.setUint16(4, 20, true); h.setUint16(6, 20, true); h.setUint16(8, 0x0800, true); h.setUint16(10, 0, true);
+          h.setUint16(12, e.tm, true); h.setUint16(14, e.dt, true); h.setUint32(16, e.crc, true);
+          h.setUint32(20, e.size, true); h.setUint32(24, e.size, true); h.setUint16(28, e.nameB.length, true); h.setUint32(42, e.offset, true);
+          cd.push(h.buffer, e.nameB); cdSize += 46 + e.nameB.length;
+        }
+        const end = new DataView(new ArrayBuffer(22));
+        end.setUint32(0, 0x06054b50, true); end.setUint16(8, this.central.length, true); end.setUint16(10, this.central.length, true);
+        end.setUint32(12, cdSize, true); end.setUint32(16, this.offset, true);
+        return new Blob(this.parts.concat(cd, [end.buffer]), { type: 'application/zip' });
+      }
+    }
+    async function readZip(file) {
+      const buf = await file.arrayBuffer();
+      const dv = new DataView(buf);
+      let eocd = -1;
+      for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+      if (eocd < 0) throw new Error('Not a ZIP file');
+      const count = dv.getUint16(eocd + 10, true);
+      let p = dv.getUint32(eocd + 16, true);
+      const files = {};
+      for (let i = 0; i < count; i++) {
+        if (dv.getUint32(p, true) !== 0x02014b50) break;
+        const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+        const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+        const name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl));
+        const lnl = dv.getUint16(lo + 26, true), lel = dv.getUint16(lo + 28, true);
+        const start = lo + 30 + lnl + lel;
+        files[name] = async () => {
+          const slice = new Blob([buf.slice(start, start + csize)]);
+          if (method === 0) return slice;
+          if (method === 8 && 'DecompressionStream' in window) return new Response(slice.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+          throw new Error('Unsupported ZIP compression');
+        };
+        p += 46 + nl + el + cl;
+      }
+      return files;
+    }
+
+    async function exportBackupZip(share) {
+      try {
+        showToast('Building backup…');
+        const z = new ZipWriter();
+        const exportSettings = JSON.parse(JSON.stringify(settings));
+        await z.add('settings.json', JSON.stringify(exportSettings));
+        await z.add('counters.json', JSON.stringify(counters));
+        const metas = await keepAllMeta();
+        let n = 0;
+        for (const m of metas) {
+          const d = await keepGetData(m.id);
+          if (!d) continue;
+          const base = `keepsakes/${m.id}/`;
+          const info = Object.assign({}, m); delete info.thumb;
+          await z.add(base + 'info.json', JSON.stringify(info));
+          await z.add(base + 'strip.jpg', d.still);
+          for (let i = 0; i < (d.photos || []).length; i++) if (d.photos[i]) await z.add(`${base}photos/${i + 1}.jpg`, d.photos[i]);
+          for (let i = 0; i < (d.motion || []).length; i++) for (let j = 0; j < (d.motion[i] || []).length; j++) await z.add(`${base}motion/${i + 1}-${String(j + 1).padStart(3, '0')}.jpg`, d.motion[i][j]);
+          if (++n % 5 === 0) showToast(`Backing up ${n}/${metas.length}…`);
+        }
+        const blob = z.finish();
+        const name = `Heartlingz-Backup-${new Date().toISOString().slice(0, 10)}.zip`;
+        const file = new File([blob], name, { type: 'application/zip' });
+        if (share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: name });
+        } else {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = name; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        }
+        settings.lastBackupAt = Date.now(); settings.keepsSinceBackup = 0;
+        persistSettingsQuiet(); renderBackupInfo();
+        showToast(`Backup ready (${metas.length} keepsakes)`);
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        console.warn(err); showToast('Backup failed: ' + (err.message || err));
+      }
+    }
+    function renderBackupInfo() {
+      const el = document.getElementById('backupInfo');
+      if (!el) return;
+      const last = settings.lastBackupAt ? new Date(settings.lastBackupAt).toLocaleString() : 'never';
+      el.textContent = `Last backup: ${last}. New keepsakes since then: ${settings.keepsSinceBackup || 0}. A ZIP holds every strip, photo and settings; import it on any tablet to restore.`;
+    }
+
+    async function importBackup(event) {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        showToast('Restoring…');
+        let restored = 0;
+        if (/\.json$/i.test(file.name)) {
+          const data = JSON.parse(await file.text());
+          if (data.settings) settings = { ...DEFAULT_SETTINGS, ...data.settings };
+          if (data.counters) counters = data.counters;
+          if (data.savedKeepsakes && data.savedKeepsakes.length) {
+            localStorage.setItem('hlz_keepsakes', JSON.stringify(data.savedKeepsakes));
+            await migrateLegacyKeepsakes();
+            restored = data.savedKeepsakes.length;
+          }
+        } else {
+          const files = await readZip(file);
+          if (files['settings.json']) settings = { ...DEFAULT_SETTINGS, ...JSON.parse(await (await files['settings.json']()).text()) };
+          if (files['counters.json']) { counters = JSON.parse(await (await files['counters.json']()).text()); localStorage.setItem('hlz_counters', JSON.stringify(counters)); }
+          const ids = Array.from(new Set(Object.keys(files).filter(k => k.startsWith('keepsakes/') && k.endsWith('/info.json')).map(k => k.split('/')[1])));
+          for (const id of ids) {
+            const base = `keepsakes/${id}/`;
+            const info = JSON.parse(await (await files[base + 'info.json']()).text());
+            const still = await files[base + 'strip.jpg']();
+            const photoKeys = Object.keys(files).filter(k => k.startsWith(base + 'photos/')).sort((a, b) => parseInt(a.split('/').pop()) - parseInt(b.split('/').pop()));
+            const photos = []; for (const k of photoKeys) photos.push(await files[k]());
+            const motion = [];
+            const mKeys = Object.keys(files).filter(k => k.startsWith(base + 'motion/')).sort();
+            for (const k of mKeys) { const [si] = k.split('/').pop().split('-'); const idx = parseInt(si) - 1; (motion[idx] = motion[idx] || []).push(await files[k]()); }
+            const meta = Object.assign({}, info, { id, thumb: await makeThumb(still) });
+            await keepPut(meta, { id, still, photos, motion: Array.from(motion, a => a || []) });
+            restored++;
+          }
+        }
+        await persistSettingsQuiet();
+        await ensurePinHash();
+        keepMeta = await keepAllMeta();
+        applySettingsToUI(); renderKeepsakesGallery(); updateStorageMeter(); renderBackupInfo();
+        showToast(`Backup restored (${restored} keepsakes)`);
+      } catch (err) {
+        console.warn(err); showToast('Could not read that backup file');
+      }
+    }
+
+    // ----- Offline: libraries load from vendor/ first, then the CDN; the service worker keeps both -----
+    const LIB_GLOBAL = { qrious: 'QRious', jsqr: 'jsQR', supabase: 'supabase' };
+    const LIB_LOCAL = { qrious: 'vendor/qrious.min.js', jsqr: 'vendor/jsQR.min.js', supabase: 'vendor/supabase.js' };
+    const LIB_CDN = {
+      qrious: 'https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js',
+      jsqr: 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
+      supabase: 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2'
+    };
+    const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
+    const libPromises = {};
+    function ensureLib(name) {
+      const g = LIB_GLOBAL[name];
+      if (window[g]) return Promise.resolve(true);
+      if (libPromises[name]) return libPromises[name];
+      const tryLoad = src => new Promise(res => {
+        const el = document.createElement('script');
+        el.src = src;
+        el.onload = () => res(!!window[g]);
+        el.onerror = () => res(false);
+        document.head.appendChild(el);
+      });
+      libPromises[name] = (async () => {
+        for (const src of [LIB_LOCAL[name], LIB_CDN[name]]) { if (await tryLoad(src)) return true; }
+        delete libPromises[name];
+        return false;
+      })();
+      return libPromises[name];
+    }
+    async function cachedAny(urls) {
+      if (!('caches' in window)) return false;
+      for (const u of urls) { try { if (await caches.match(u)) return true; } catch {} }
+      return false;
+    }
+    async function offlineChecks() {
+      const swOk = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+      return [
+        { label: 'App files', ok: swOk && await cachedAny(['./index.html', './']) && await cachedAny(['./manifest.webmanifest']) },
+        { label: 'Fonts', ok: await cachedAny([FONTS_CSS]) },
+        { label: 'QR generator (cash vouchers)', ok: !!window.QRious || await cachedAny([LIB_LOCAL.qrious, LIB_CDN.qrious]) },
+        { label: 'QR scanner (cash vouchers)', ok: ('BarcodeDetector' in window) || !!window.jsQR || await cachedAny([LIB_LOCAL.jsqr, LIB_CDN.jsqr]) }
+      ];
+    }
+    async function updateNetBadge() {
+      const el = document.getElementById('netBadge');
+      if (!el) return;
+      const checks = await offlineChecks();
+      const ready = checks.every(c => c.ok);
+      const online = navigator.onLine;
+      el.textContent = ready ? (online ? '● Online · offline-ready ✓' : '● Offline · ready ✓') : (online ? '● Online · preparing offline…' : '● Offline · some files missing');
+      el.className = 'net-badge' + (ready ? '' : (online ? ' warn' : ' off'));
+    }
+    async function renderOfflineCard() {
+      const box = document.getElementById('offlineChecks');
+      if (!box) return;
+      const checks = await offlineChecks();
+      box.innerHTML = checks.map(c => `<div class="chk">${c.ok ? '✅' : '⬜'} ${c.label}</div>`).join('') +
+        (location.protocol === 'https:' || location.hostname === 'localhost' ? '' : '<div class="chk">⚠ Offline needs the https:// address of your site.</div>');
+    }
+    async function prepareOffline() {
+      if (!navigator.onLine) { showToast('Connect to the internet once, then tap again'); return; }
+      showToast('Saving files for offline use…');
+      await Promise.all([ensureLib('qrious'), ensureLib('jsqr')]);
+      if (settings.cloudSyncEnabled) await ensureLib('supabase');
+      try { await fetch(FONTS_CSS, { mode: 'no-cors' }); } catch {}
+      const fonts = ['500 16px "Cormorant Garamond"', 'italic 600 16px "Cormorant Garamond"', '700 16px "Cormorant Garamond"', '600 16px "Playfair Display"', '700 16px "Playfair Display"', 'italic 600 16px "Playfair Display"', '400 16px "Plus Jakarta Sans"', '500 16px "Plus Jakarta Sans"', '600 16px "Plus Jakarta Sans"', '700 16px "Plus Jakarta Sans"'];
+      await Promise.all(fonts.map(f => document.fonts.load(f, 'Heartlingz Photobooth 0123456789 ₱').catch(() => {})));
+      try { const reg = await navigator.serviceWorker.ready; if (reg.active) reg.active.postMessage('precache'); } catch {}
+      await new Promise(r => setTimeout(r, 1500));
+      await updateNetBadge(); await renderOfflineCard();
+      showToast('Offline check updated');
+    }
+    window.addEventListener('online', () => { updateNetBadge(); scheduleCloudSync(); });
+    window.addEventListener('offline', updateNetBadge);
+
+    // ----- Keep screen awake -----
+    let wakeLock = null;
+    async function requestWake() {
+      if (settings.keepAwake === false || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+      try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch {}
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') requestWake(); });
+    window.addEventListener('pointerdown', () => { if (!wakeLock) requestWake(); }, { passive: true });
+
+    // ----- Owner PIN (hashed, with lockout) -----
+    let pinFails = Number(localStorage.getItem('hlz_pin_fails') || 0);
+    let pinLockUntil = Number(localStorage.getItem('hlz_pin_lock') || 0);
+    async function pinHash(pin) {
+      const text = 'hlz-pin:' + pin;
+      if (window.crypto && crypto.subtle) {
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+      }
+      let h = 5381; for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+      return 'weak' + h;
+    }
+    async function ensurePinHash() {
+      if (settings.ownerPinHash) { delete settings.ownerPin; return; }
+      const pin = settings.ownerPin || '1234';
+      settings.ownerPinHash = await pinHash(pin);
+      settings.pinIsDefault = pin === '1234';
+      delete settings.ownerPin;
+      persistSettingsQuiet();
+    }
+    async function changeOwnerPin(inp) {
+      const v = inp.value;
+      inp.value = '';
+      if (!/^\d{4}$/.test(v)) { showToast('PIN must be 4 digits'); return; }
+      if (v === '1234') { showToast('Choose a PIN other than 1234'); return; }
+      settings.ownerPinHash = await pinHash(v);
+      settings.pinIsDefault = false;
+      saveSettingsToStorage(true);
+      showToast('PIN changed');
+    }
+    async function saveFirstPin() {
+      const a = document.getElementById('newPin1').value, b = document.getElementById('newPin2').value;
+      if (!/^\d{4}$/.test(a)) { showToast('PIN must be 4 digits'); return; }
+      if (a === '1234') { showToast('Choose a PIN other than 1234'); return; }
+      if (a !== b) { showToast('PINs do not match'); return; }
+      settings.ownerPinHash = await pinHash(a);
+      settings.pinIsDefault = false;
+      await persistSettingsQuiet();
+      document.getElementById('newPin1').value = ''; document.getElementById('newPin2').value = '';
+      closeModal('setPinModal');
+      showToast('PIN saved');
+    }
+
+    // ----- Cloud sync queue (optional) -----
+    let cloudSyncing = false, cloudSyncTimer = null;
+    function scheduleCloudSync() {
+      if (!settings.cloudSyncEnabled || !navigator.onLine) return;
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = setTimeout(() => syncPendingCloud(false), 2000);
+    }
+    function updateCloudPending() {
+      const el = document.getElementById('cloudPendingRow');
+      if (!el) return;
+      const pending = keepMeta.filter(m => !m.cloudSynced).length;
+      el.textContent = settings.cloudSyncEnabled ? `${pending} keepsake(s) waiting to upload · ${keepMeta.length - pending} already in the cloud` : 'Cloud backup is off. Nothing is uploaded.';
+    }
+    async function setCloudSyncEnabled(on) {
+      settings.cloudSyncEnabled = on;
+      saveSettingsToStorage(true);
+      updateCloudPending(); updatePrivacyText();
+      if (on) { await ensureLib('supabase'); updateCloudStatus(); }
+    }
+    async function syncPendingCloud(manual) {
+      if (cloudSyncing || !settings.cloudSyncEnabled) return;
+      if (!navigator.onLine) { if (manual) showToast('No internet. Will retry automatically.'); return; }
+      if (!heartlingzSupabase || !cloudUser) await restoreCloudConnection().catch(() => {});
+      if (!heartlingzSupabase || !cloudUser) { if (manual) showToast('Sign in to the cloud first (Save & Connect)'); return; }
+      cloudSyncing = true;
+      let done = 0;
+      try {
+        for (const m of keepMeta.filter(x => !x.cloudSynced)) {
+          const d = await keepGetData(m.id);
+          if (!d) continue;
+          await cloudUploadKeepsake(d.still, m);
+          m.cloudSynced = true; m.cloudAt = Date.now();
+          await keepMetaPut(m);
+          done++;
+        }
+        if (manual || done) showToast(done ? `${done} keepsake(s) backed up to cloud` : 'Cloud is up to date');
+      } catch (err) {
+        console.warn('Cloud sync', err);
+        if (manual) showToast('Cloud upload failed; will retry later');
+      }
+      cloudSyncing = false;
+      updateCloudPending();
+    }
+    setInterval(() => scheduleCloudSync(), 5 * 60 * 1000);
+
+    function updatePrivacyText() {
+      const el = document.getElementById('privacyNoteDisplay');
+      if (!el) return;
+      el.textContent = (settings.cloudSyncEnabled && cloudUser)
+        ? 'Your photos are saved on this studio device and backed up to the studio owner’s private cloud.'
+        : 'Your photos are saved only on this studio device. No internet needed.';
+    }
+
+    // ----- Boot -----
+    async function bootStorage() {
+      try {
+        await openDB();
+        const stored = await kvGet('settings');
+        if (stored && (stored._savedAt || 0) > (settings._savedAt || 0)) settings = { ...DEFAULT_SETTINGS, ...stored };
+        await migrateLegacyKeepsakes();
+        keepMeta = await keepAllMeta();
+      } catch (err) {
+        console.warn('Storage init failed', err);
+        showToast('⚠ This browser blocked permanent storage');
+      }
+      try { await ensurePinHash(); } catch (e) { console.warn(e); }
+      applySettingsToUI();
+      renderFrameChoices();
+      settings.customFrames.forEach(cf => ensureFrameLayout(cf));
+      restoreCloudConnection().then(() => { scheduleCloudSync(); updatePrivacyText(); }).catch(err => console.warn('Cloud restore:', err));
+      requestWake();
+      updateNetBadge();
+      if (navigator.onLine) { const idle = window.requestIdleCallback || (f => setTimeout(f, 1500)); idle(() => { ensureLib('qrious'); ensureLib('jsqr'); }); }
     }
 
     const ownerBtn = document.getElementById('ownerModeBtn');
@@ -3083,18 +3705,32 @@
       document.getElementById(id).classList.remove('open');
     }
 
-    function pressPinDigit(d) {
+    async function pressPinDigit(d) {
+      const left = pinLockUntil - Date.now();
+      if (left > 0) { showToast(`Locked. Try again in ${Math.ceil(left / 1000)}s`); return; }
       if (pinBuffer.length >= 4) return;
       pinBuffer += d;
       updatePinDots();
       if (pinBuffer.length === 4) {
-        if (pinBuffer === settings.ownerPin) {
+        const entered = pinBuffer;
+        const ok = (await pinHash(entered)) === settings.ownerPinHash;
+        pinBuffer = '';
+        updatePinDots();
+        if (ok) {
+          pinFails = 0; localStorage.removeItem('hlz_pin_fails');
           closeModal('pinModal');
           enterOwnerMode();
         } else {
-          showToast('Incorrect PIN');
-          pinBuffer = '';
-          updatePinDots();
+          pinFails++;
+          localStorage.setItem('hlz_pin_fails', String(pinFails));
+          if (pinFails % 5 === 0) {
+            const mins = Math.min(15, Math.pow(2, pinFails / 5 - 1));
+            pinLockUntil = Date.now() + mins * 60000;
+            localStorage.setItem('hlz_pin_lock', String(pinLockUntil));
+            showToast(`Too many tries. Locked for ${mins} min`);
+          } else {
+            showToast(`Incorrect PIN (${5 - (pinFails % 5)} tries left)`);
+          }
         }
       }
     }
@@ -3117,6 +3753,11 @@
       document.getElementById('guestModeBtn').classList.remove('active');
       document.getElementById('ownerModeBtn').classList.add('active');
       applySettingsToUI();
+      if (settings.pinIsDefault) { document.getElementById('setPinModal').classList.add('open'); return; }
+      const dayMs = 86400000;
+      if (keepMeta.length && (!settings.lastBackupAt || Date.now() - settings.lastBackupAt > 7 * dayMs || (settings.keepsSinceBackup || 0) >= 20)) {
+        showToast('⚠ Back up your keepsakes: Owner → Data → Download ZIP');
+      }
     }
 
     function switchToGuest() {
@@ -3134,8 +3775,9 @@
       });
       document.querySelectorAll('.owner-tab').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      if (tabId === 'tabKeepsakes') renderKeepsakesGallery();
-      if (tabId === 'tabCloud') updateCloudStatus();
+      if (tabId === 'tabKeepsakes') { renderKeepsakesGallery(); updateStorageMeter(); }
+      if (tabId === 'tab56') { updateStorageMeter(); renderOfflineCard(); renderBackupInfo(); }
+      if (tabId === 'tabCloud') { updateCloudStatus(); updateCloudPending(); }
       if (tabId === 'tab34') scheduleOwnerLivePreview();
     }
 
@@ -3152,18 +3794,20 @@
 
     applySettingsToUI();
     goToStep(0);
-    settings.customFrames.forEach(cf => ensureFrameLayout(cf));
-    restoreCloudConnection().catch(err => console.warn('Cloud restore:', err));
+    bootStorage();
 
     // PWA: installable shell and offline app files when hosted over HTTPS.
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(err => console.warn('Offline mode unavailable:', err));
+        navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(reg => {
+          if (navigator.onLine && reg.active) reg.active.postMessage('precache');
+          setTimeout(updateNetBadge, 2500);
+        }).catch(err => console.warn('Offline mode unavailable:', err));
       });
     }
-    // Ask the browser to protect locally stored keepsakes from automatic eviction when possible.
+    // Ask the browser to protect saved keepsakes from automatic eviction.
     if (navigator.storage && navigator.storage.persist) {
-      navigator.storage.persist().catch(() => {});
+      navigator.storage.persist().then(() => updateStorageMeter()).catch(() => {});
     }
   </script>
 </body>
