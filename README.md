@@ -71,3 +71,14 @@ The app stores the project URL and publishable key in this browser's local setti
 - Fallback: frames with big pure-white boxes instead of transparency are also detected.
 - Frames are shrunk to 600px wide and stored as WebP so many frames fit in browser storage.
 - "Caption" is Off by default per frame (frames have their own artwork); switch it On per frame in Owner > Design. "↻" re-scans a frame.
+
+## v5: offline + permanent keepsakes
+- Keepsakes are stored in the tablet's IndexedDB (full 600x1800 strip, photos, optional live motion) and stay until the owner deletes them. The old "keep last 3" limit is gone; the auto-delete slider was removed.
+- Owner > Keepsakes: search by code, Reprint, Save, Live, Delete per item. Owner > Data: storage meter, ZIP backup/restore (also old .json backups), offline readiness + "Prepare for offline now".
+- Fonts/QR libraries are cached by the service worker after the first online visit (or bundle them in /vendor, see vendor/README.txt).
+- Cash vouchers are one-time codes (Owner > Guest Flow > View / Print QR > New voucher).
+- Owner PIN is hashed; starter PIN 1234 must be changed on first owner login; 5 wrong tries lock the keypad.
+- Cloud (Supabase) is optional and off by default; failed uploads retry automatically when internet returns.
+
+## Live photostrip video
+- Downloads as **MP4** (H.264) on Chrome for Android and any browser that can record it. Only if a browser cannot record MP4 does it fall back to WebM, and it says so.
