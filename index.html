@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#F5ECD9">
   <meta name="description" content="Heartlingz Photobooth luxury keepsake studio. Capture, customize, print and save photo strips.">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -3485,7 +3485,7 @@
         document.head.appendChild(el);
       });
       libPromises[name] = (async () => {
-        for (const src of [LIB_LOCAL[name], LIB_CDN[name]]) { if (await tryLoad(src)) return true; }
+        for (const src of [LIB_CDN[name]]) { if (await tryLoad(src)) return true; }
         delete libPromises[name];
         return false;
       })();
