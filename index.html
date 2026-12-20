@@ -1415,9 +1415,13 @@
 
     // Performance: Reusable offscreen capture canvas (prevents GC stutter during motion capture)
     const grabCanvas = document.createElement('canvas');
-    grabCanvas.width = 360;
-    grabCanvas.height = 270;
+    grabCanvas.width = 640;     // motion frames (was 360x270, which made the Live video blurry)
+    grabCanvas.height = 480;
     const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: false });
+    const stillGrabCanvas = document.createElement('canvas');   // the shutter still: full camera resolution
+    stillGrabCanvas.width = 960;
+    stillGrabCanvas.height = 720;
+    const stillGrabCtx = stillGrabCanvas.getContext('2d', { willReadFrequently: false });
 
     let settings = loadSettings();
     let counters = JSON.parse(localStorage.getItem('hlz_counters') || '{"strips":0,"prints":0}');
@@ -2008,14 +2012,18 @@
     }
 
     // Performance: Uses shared grabCanvas and lightweight JPEG quality so burst capture is buttery smooth
-    function grabCurrentVideoFrame(quality = 0.72) {
+    function grabCurrentVideoFrame(quality = 0.72, still = false) {
+      const cv = still ? stillGrabCanvas : grabCanvas;
+      const gctx = still ? stillGrabCtx : grabCtx;
       const video = document.getElementById('cameraVideo');
-      const W = grabCanvas.width;
-      const H = grabCanvas.height;
-      grabCtx.save();
+      const W = cv.width;
+      const H = cv.height;
+      gctx.save();
+      gctx.imageSmoothingEnabled = true;
+      gctx.imageSmoothingQuality = 'high';
       if (settings.mirror) {
-        grabCtx.translate(W, 0);
-        grabCtx.scale(-1, 1);
+        gctx.translate(W, 0);
+        gctx.scale(-1, 1);
       }
       if (video.videoWidth) {
         const vRatio = video.videoWidth / video.videoHeight;
@@ -2028,20 +2036,20 @@
           sh = video.videoWidth / cRatio;
           sy = (video.videoHeight - sh) / 2;
         }
-        grabCtx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+        gctx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
       } else {
-        const g = grabCtx.createLinearGradient(0, 0, W, H);
+        const g = gctx.createLinearGradient(0, 0, W, H);
         g.addColorStop(0, '#E5CEA4');
         g.addColorStop(1, '#C99B84');
-        grabCtx.fillStyle = g;
-        grabCtx.fillRect(0, 0, W, H);
-        grabCtx.fillStyle = '#651326';
-        grabCtx.font = 'bold 20px Georgia';
-        grabCtx.textAlign = 'center';
-        grabCtx.fillText('♡ Pose ' + (session.photos.length + 1), W / 2, H / 2);
+        gctx.fillStyle = g;
+        gctx.fillRect(0, 0, W, H);
+        gctx.fillStyle = '#651326';
+        gctx.font = 'bold 20px Georgia';
+        gctx.textAlign = 'center';
+        gctx.fillText('♡ Pose ' + (session.photos.length + 1), W / 2, H / 2);
       }
-      grabCtx.restore();
-      return grabCanvas.toDataURL('image/jpeg', quality);
+      gctx.restore();
+      return cv.toDataURL('image/jpeg', quality);
     }
 
     // Live photo timing: 1.5s BEFORE the shutter + 1.5s AFTER = 3s of motion, sampled at 10 fps.
@@ -2061,7 +2069,7 @@
       // Rolling sampler: runs through the countdown AND after the shutter, timestamping every frame
       const samples = [];
       const sampler = setInterval(() => {
-        samples.push({ t: Date.now(), src: grabCurrentVideoFrame(0.6) });
+        samples.push({ t: Date.now(), src: grabCurrentVideoFrame(0.8) });
         // keep only what we could still need (pre-roll window + a little slack)
         const cutoff = Date.now() - (MOTION_PRE_MS + 600);
         while (samples.length && samples[0].t < cutoff && !samples.shutterT) samples.shift();
@@ -2080,7 +2088,7 @@
       triggerScreenFlash();
       playShutterSound();
 
-      const stillShot = grabCurrentVideoFrame(0.88);
+      const stillShot = grabCurrentVideoFrame(0.92, true);
       session.photos[slotIndex] = stillShot;
       session.motionFrames[slotIndex] = [stillShot];   // placeholder until the post-roll finishes
       getCachedImage(stillShot);
@@ -2543,6 +2551,8 @@
     function renderCompositeStrip(canvas, photoSet, bakeStickers = true, applyPrintAdjust = true) {
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       const W = canvas.width;
       const H = canvas.height;
       const palette = PALETTES.find(p => p.id === session.paletteId) || PALETTES[1];
@@ -2785,6 +2795,196 @@
       } catch (e) { return null; }
     }
 
+    // Rewrites a fragmented MP4 (what MediaRecorder produces: empty moov + moof/mdat pieces) into a normal
+    // "flat" MP4 with full sample tables and the moov first. Gallery and chat apps read the duration from
+    // those tables, which is why fragmented files showed up as 0:00. Falls back to the original on any problem.
+    async function flattenFragmentedMp4(blob) {
+      try {
+        const u8 = new Uint8Array(await blob.arrayBuffer());
+        const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+        const dvMain = dv;
+        const tag = (s) => s.charCodeAt(0) << 24 | s.charCodeAt(1) << 16 | s.charCodeAt(2) << 8 | s.charCodeAt(3);
+        const boxes = (s, e, arr = u8) => {
+          const out = [];
+          const dv = arr === u8 ? dvMain : new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+          while (s + 8 <= e) {
+            let size = dv.getUint32(s), hdr = 8;
+            const type = String.fromCharCode(arr[s + 4], arr[s + 5], arr[s + 6], arr[s + 7]);
+            if (size === 1) { size = Number(dv.getBigUint64(s + 8)); hdr = 16; } else if (size === 0) size = e - s;
+            if (size < hdr || s + size > e) break;
+            out.push({ type, start: s, end: s + size, body: s + hdr });
+            s += size;
+          }
+          return out;
+        };
+        const make = (type, parts) => {
+          let len = 8; parts.forEach(p => len += p.length);
+          const o = new Uint8Array(len); const d = new DataView(o.buffer);
+          d.setUint32(0, len); d.setUint32(4, tag(type));
+          let p = 8; parts.forEach(x => { o.set(x, p); p += x.length; });
+          return o;
+        };
+        const full = (type, ver, flags, words) => {   // full box made of 32-bit words
+          const b = new Uint8Array(4 + words.length * 4); const d = new DataView(b.buffer);
+          d.setUint32(0, ver << 24 | flags);
+          words.forEach((w, i) => d.setUint32(4 + i * 4, w >>> 0));
+          return make(type, [b]);
+        };
+
+        const top = boxes(0, u8.length);
+        const ftyp = top.find(b => b.type === 'ftyp');
+        const moov = top.find(b => b.type === 'moov');
+        const moofs = top.filter(b => b.type === 'moof');
+        if (!ftyp || !moov || !moofs.length) return blob;     // already a flat file
+
+        // trex defaults + track info from moov
+        const trex = {};
+        const mvex = boxes(moov.body, moov.end).find(b => b.type === 'mvex');
+        if (mvex) boxes(mvex.body, mvex.end).filter(b => b.type === 'trex').forEach(b => {
+          trex[dv.getUint32(b.body + 4)] = { dur: dv.getUint32(b.body + 12), size: dv.getUint32(b.body + 16), flags: dv.getUint32(b.body + 20) };
+        });
+
+        // collect samples per track from every moof
+        const tracks = {};
+        for (const mf of moofs) {
+          let nextBase = mf.start;
+          for (const traf of boxes(mf.body, mf.end).filter(b => b.type === 'traf')) {
+            const kids = boxes(traf.body, traf.end);
+            const tfhd = kids.find(b => b.type === 'tfhd');
+            const tf = dv.getUint32(tfhd.body) & 0xffffff;
+            const id = dv.getUint32(tfhd.body + 4);
+            let p = tfhd.body + 8, base = null, dDur, dSize, dFlags;
+            if (tf & 1) { base = Number(dv.getBigUint64(p)); p += 8; }
+            if (tf & 2) p += 4;
+            if (tf & 8) { dDur = dv.getUint32(p); p += 4; }
+            if (tf & 0x10) { dSize = dv.getUint32(p); p += 4; }
+            if (tf & 0x20) { dFlags = dv.getUint32(p); p += 4; }
+            const tx = trex[id] || {};
+            if (dDur === undefined) dDur = tx.dur || 0;
+            if (dSize === undefined) dSize = tx.size || 0;
+            if (dFlags === undefined) dFlags = tx.flags || 0;
+            if (base === null) base = (tf & 0x20000) ? mf.start : nextBase;
+            const list = tracks[id] || (tracks[id] = []);
+            for (const tr of kids.filter(b => b.type === 'trun')) {
+              const vf = dv.getUint32(tr.body), ver = vf >>> 24, fl = vf & 0xffffff;
+              const count = dv.getUint32(tr.body + 4);
+              let q = tr.body + 8, off = base;
+              if (fl & 1) { off = base + dv.getInt32(q); q += 4; }
+              let first;
+              if (fl & 4) { first = dv.getUint32(q); q += 4; }
+              for (let i = 0; i < count; i++) {
+                let dur = dDur, size = dSize, flags = dFlags, cto = 0;
+                if (fl & 0x100) { dur = dv.getUint32(q); q += 4; }
+                if (fl & 0x200) { size = dv.getUint32(q); q += 4; }
+                if (fl & 0x400) { flags = dv.getUint32(q); q += 4; }
+                else if (i === 0 && first !== undefined) flags = first;
+                if (fl & 0x800) { cto = ver ? dv.getInt32(q) : dv.getUint32(q); q += 4; }
+                list.push({ off, size, dur, flags, cto });
+                off += size;
+              }
+              nextBase = off;
+            }
+          }
+        }
+
+        // sample data goes into one mdat, one chunk per track
+        const ids = Object.keys(tracks).map(Number);
+        const chunkPos = {}; let mdatLen = 0;
+        ids.forEach(id => { chunkPos[id] = mdatLen; tracks[id].forEach(s => mdatLen += s.size); });
+        const mdat = new Uint8Array(8 + mdatLen);
+        new DataView(mdat.buffer).setUint32(0, 8 + mdatLen); new DataView(mdat.buffer).setUint32(4, tag('mdat'));
+        let w = 8;
+        ids.forEach(id => tracks[id].forEach(s => { mdat.set(u8.subarray(s.off, s.off + s.size), w); w += s.size; }));
+
+        const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0); return b; };
+        const ftypBytes = u8.slice(ftyp.start, ftyp.end);
+
+        const buildMoov = (mdatStart) => {
+          let movieTs = 1000, movieDur = 0;
+          const patchDur = (raw, type, dur) => {          // writes a duration into mvhd / tkhd / mdhd
+            const d = new DataView(raw.buffer); const ver = raw[8];
+            const at = type === 'tkhd' ? (ver ? 36 : 28) : (ver ? 32 : 24);
+            if (ver) d.setBigUint64(at, BigInt(dur)); else d.setUint32(at, dur);
+          };
+          const rewrite = (node, ctx) => {
+            const raw = u8.slice(node.start, node.end);
+            const t = node.type;
+            if (t === 'mvex' || t === 'edts') return null;
+            if (t === 'mvhd') {
+              movieTs = dv.getUint32(node.body + (u8[node.body] ? 20 : 12));
+              return { raw, type: t, patch: true };
+            }
+            if (t === 'tkhd') { ctx.id = dv.getUint32(node.body + (u8[node.body] ? 20 : 12)); return { raw, type: t, patch: true }; }
+            if (t === 'mdhd') { ctx.ts = dv.getUint32(node.body + (u8[node.body] ? 20 : 12)); return { raw, type: t, patch: true }; }
+            if (t === 'hdlr') { ctx.handler = String.fromCharCode(u8[node.body + 8], u8[node.body + 9], u8[node.body + 10], u8[node.body + 11]); return { raw }; }
+            if (t === 'stbl') {
+              const smp = tracks[ctx.id] || [];
+              const stsd = boxes(node.body, node.end).find(b => b.type === 'stsd');
+              const parts = [u8.slice(stsd.start, stsd.end)];
+              // stts (run-length durations)
+              const runs = [];
+              smp.forEach(s => { const r = runs[runs.length - 1]; if (r && r[1] === s.dur) r[0]++; else runs.push([1, s.dur]); });
+              parts.push(full('stts', 0, 0, [runs.length, ...runs.flat()]));
+              if (ctx.handler === 'vide') {
+                const sync = []; smp.forEach((s, i) => { if (!(s.flags & 0x10000)) sync.push(i + 1); });
+                if (sync.length && sync.length < smp.length) parts.push(full('stss', 0, 0, [sync.length, ...sync]));
+                if (smp.some(s => s.cto)) {
+                  const cr = []; smp.forEach(s => { const r = cr[cr.length - 1]; if (r && r[1] === s.cto) r[0]++; else cr.push([1, s.cto]); });
+                  parts.push(full('ctts', smp.some(s => s.cto < 0) ? 1 : 0, 0, [cr.length, ...cr.flat()]));
+                }
+              }
+              parts.push(full('stsc', 0, 0, smp.length ? [1, 1, smp.length, 1] : [0]));
+              parts.push(full('stsz', 0, 0, [0, smp.length, ...smp.map(s => s.size)]));
+              parts.push(full('stco', 0, 0, smp.length ? [1, mdatStart + 8 + (chunkPos[ctx.id] || 0)] : [0]));
+              ctx.dur = smp.reduce((a, s) => a + s.dur, 0);
+              return { make: 'stbl', kids: parts };
+            }
+            if (t === 'moov' || t === 'trak' || t === 'mdia' || t === 'minf') {
+              const kids = []; const sub = (t === 'trak') ? {} : ctx;
+              boxes(node.body, node.end).forEach(c => { const r = rewrite(c, sub); if (r) kids.push(r); });
+              return { make: t, kids, ctx: sub };
+            }
+            return { raw };
+          };
+          const emit = (r, trackCtx) => {
+            if (r.make) {
+              const c = r.ctx || trackCtx;
+              return make(r.make, r.kids.map(k => k instanceof Uint8Array ? k : emit(k, c)));
+            }
+            if (r.patch) {
+              const c = trackCtx || {};
+              const dur = r.type === 'mdhd' ? (c.dur || 0) : Math.round((c.dur || 0) / (c.ts || 1) * movieTs);
+              if (r.type !== 'mvhd') patchDur(r.raw, r.type, dur);
+              if (r.type === 'tkhd') movieDur = Math.max(movieDur, dur);
+              return r.raw;
+            }
+            return r.raw;
+          };
+          const tree = rewrite(moov, {});
+          // pass 1: the track boxes fill in their duration while emitting; mvhd is patched afterwards
+          const bytes = emit(tree, {});
+          // patch mvhd with the longest track
+          const mb = boxes(8, bytes.length, bytes);
+          const mv = mb.find(b => b.type === 'mvhd');
+          if (mv) {
+            const ver = bytes[mv.start + 8];
+            const dd = new DataView(bytes.buffer);
+            const at = mv.start + (ver ? 32 : 24);
+            if (ver) dd.setBigUint64(at, BigInt(movieDur)); else dd.setUint32(at, movieDur);
+          }
+          return bytes;
+        };
+        const sizeProbe = buildMoov(0).length;
+        const moovBytes = buildMoov(ftypBytes.length + sizeProbe);
+        const out = new Uint8Array(ftypBytes.length + moovBytes.length + mdat.length);
+        out.set(ftypBytes, 0); out.set(moovBytes, ftypBytes.length); out.set(mdat, ftypBytes.length + moovBytes.length);
+        return new Blob([out], { type: 'video/mp4' });
+      } catch (e) {
+        console.warn('MP4 flatten failed, using original file', e);
+        return blob;
+      }
+    }
+
     const LIVE_VIDEO_FPS = 30;              // exported video frame rate
     const LIVE_VIDEO_BITRATE = 7000000;     // ~7 Mbps (target range 6 to 8 Mbps)
 
@@ -2792,16 +2992,19 @@
       const fmt = pickVideoFormat();
       if (!fmt) { showToast('This browser cannot record video. Update Chrome.'); return; }
       showToast(fmt.ext === 'mp4' ? 'Rendering 5-second Live Photostrip (MP4)...' : 'Rendering 5-second Live Photostrip...');
-      const W = 432, H = 1296;
+      const W = 640, H = 1920;      // same size as the reference video (was 432x1296)
       const canvas = document.createElement('canvas');
       canvas.width = W;
       canvas.height = H;
       // Opaque canvas: no alpha channel, so the encoder gets plain 8-bit yuv420p
       const outCtx = canvas.getContext('2d', { alpha: false });
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
 
       // Two scratch canvases used to blend neighbouring motion frames (10 fps source -> smooth 30 fps)
       const cvA = document.createElement('canvas'); cvA.width = W; cvA.height = H;
       const cvB = document.createElement('canvas'); cvB.width = W; cvB.height = H;
+      let cacheA = { k: -1, cv: cvA }, cacheB = { k: -1, cv: cvB };
 
       const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
       const frameMs = motionFrameMs(maxFrames);
@@ -2820,9 +3023,11 @@
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
       const done = new Promise(resolve => {
-        recorder.onstop = () => {
+        recorder.onstop = async () => {
           if (silent) silent.stop();
-          const blob = new Blob(chunks, { type: fmt.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
+          let blob = new Blob(chunks, { type: fmt.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
+          // MediaRecorder MP4s are fragmented and show as 0:00 in galleries/chat apps: rewrite as a flat MP4
+          if (fmt.ext === 'mp4') blob = await flattenFragmentedMp4(blob);
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
@@ -2858,24 +3063,26 @@
           const pos = elapsed / frameMs;
           const i0 = Math.floor(pos);
           const frac = pos - i0;
-          const sliceA = [], sliceB = [];
-          for (let s = 0; s < photoCount; s++) {
-            const burst = session.motionFrames[s];
-            if (burst && burst.length) {
-              sliceA[s] = burst[Math.min(burst.length - 1, i0)];
-              // the last motion frame blends into the final still so there is no jump at 3s
-              sliceB[s] = (i0 + 1 >= burst.length) ? session.photos[s] : burst[i0 + 1];
-            } else {
-              sliceA[s] = sliceB[s] = session.photos[s];
+          // Strip for source-frame k (k >= maxFrames means the final still). Only two strips are kept in memory
+          // and each is rendered once per source frame, which keeps 30 fps smooth on a tablet.
+          const stripFor = (k, cv) => {
+            const slice = [];
+            for (let s = 0; s < photoCount; s++) {
+              const burst = session.motionFrames[s];
+              slice[s] = (burst && burst.length && k < maxFrames) ? burst[Math.min(burst.length - 1, k)] : session.photos[s];
             }
+            renderCompositeStrip(cv, slice, true, true);
+          };
+          if (cacheA.k !== i0) {
+            if (cacheB.k === i0) { const t = cacheA; cacheA = cacheB; cacheB = t; }
+            else { stripFor(i0, cacheA.cv); cacheA.k = i0; }
           }
-          renderCompositeStrip(cvA, sliceA, true, true);
+          if (cacheB.k !== i0 + 1) { stripFor(i0 + 1, cacheB.cv); cacheB.k = i0 + 1; }
           outCtx.globalAlpha = 1;
-          outCtx.drawImage(cvA, 0, 0);
+          outCtx.drawImage(cacheA.cv, 0, 0);
           if (frac > 0.02) {
-            renderCompositeStrip(cvB, sliceB, true, true);
             outCtx.globalAlpha = frac;
-            outCtx.drawImage(cvB, 0, 0);
+            outCtx.drawImage(cacheB.cv, 0, 0);
             outCtx.globalAlpha = 1;
           }
         }
