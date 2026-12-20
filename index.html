@@ -2752,36 +2752,76 @@
       a.click();
     }
 
-    // Pick the best video format this device can record: MP4 first, WebM only as a last resort.
+    // Pick the best video format this device can record: MP4 (H.264 + AAC) first, WebM only as a last resort.
+    // Each format is tried WITH an audio codec first so the file can carry a silent audio track.
     function pickVideoFormat() {
       const tries = [
-        ['video/mp4;codecs=avc1.640028', 'mp4'], ['video/mp4;codecs=avc1.42E01E', 'mp4'],
-        ['video/mp4;codecs=avc1', 'mp4'], ['video/mp4', 'mp4'],
-        ['video/webm;codecs=vp9', 'webm'], ['video/webm', 'webm']
+        ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'mp4', true], ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'mp4', true],
+        ['video/mp4;codecs=avc1.640028', 'mp4', false], ['video/mp4;codecs=avc1.42E01E', 'mp4', false],
+        ['video/mp4;codecs=avc1', 'mp4', false], ['video/mp4', 'mp4', false],
+        ['video/webm;codecs=vp9,opus', 'webm', true], ['video/webm;codecs=vp9', 'webm', false], ['video/webm', 'webm', false]
       ];
       if (!window.MediaRecorder) return null;
-      for (const [mime, ext] of tries) { if (MediaRecorder.isTypeSupported(mime)) return { mime, ext }; }
+      for (const [mime, ext, audio] of tries) { if (MediaRecorder.isTypeSupported(mime)) return { mime, ext, audio }; }
       return null;
     }
+
+    // A real audio track that is completely silent (gain 0), so players/uploaders that expect audio are happy.
+    function makeSilentAudioTrack() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        const ac = new AC();
+        if (ac.resume) ac.resume();
+        const dest = ac.createMediaStreamDestination();
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        gain.gain.value = 0;
+        osc.connect(gain); gain.connect(dest);
+        osc.start();
+        const track = dest.stream.getAudioTracks()[0];
+        if (!track) { try { ac.close(); } catch (e) {} return null; }
+        return { track, stop() { try { osc.stop(); } catch (e) {} try { ac.close(); } catch (e) {} } };
+      } catch (e) { return null; }
+    }
+
+    const LIVE_VIDEO_FPS = 30;              // exported video frame rate
+    const LIVE_VIDEO_BITRATE = 7000000;     // ~7 Mbps (target range 6 to 8 Mbps)
 
     async function downloadLivePhotostrip() {
       const fmt = pickVideoFormat();
       if (!fmt) { showToast('This browser cannot record video. Update Chrome.'); return; }
       showToast(fmt.ext === 'mp4' ? 'Rendering 5-second Live Photostrip (MP4)...' : 'Rendering 5-second Live Photostrip...');
+      const W = 432, H = 1296;
       const canvas = document.createElement('canvas');
-      canvas.width = 432;
-      canvas.height = 1296;
+      canvas.width = W;
+      canvas.height = H;
+      // Opaque canvas: no alpha channel, so the encoder gets plain 8-bit yuv420p
+      const outCtx = canvas.getContext('2d', { alpha: false });
+
+      // Two scratch canvases used to blend neighbouring motion frames (10 fps source -> smooth 30 fps)
+      const cvA = document.createElement('canvas'); cvA.width = W; cvA.height = H;
+      const cvB = document.createElement('canvas'); cvB.width = W; cvB.height = H;
 
       const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
       const frameMs = motionFrameMs(maxFrames);
       const motionMs = maxFrames * frameMs;                 // 3s of real motion
-      const stream = canvas.captureStream(10);
-      const recorder = new MediaRecorder(stream, { mimeType: fmt.mime, videoBitsPerSecond: 4000000 });
+      const frameInterval = 1000 / LIVE_VIDEO_FPS;
+      const photoCount = getPhotoCount();
+
+      const stream = canvas.captureStream(LIVE_VIDEO_FPS);
+      // Silent audio track (or none if the browser can't make one)
+      const silent = fmt.audio ? makeSilentAudioTrack() : null;
+      if (silent) stream.addTrack(silent.track);
+      const recOpts = { mimeType: fmt.mime, videoBitsPerSecond: LIVE_VIDEO_BITRATE };
+      if (silent) recOpts.audioBitsPerSecond = 64000;
+      const recorder = new MediaRecorder(stream, recOpts);
       const chunks = [];
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
       const done = new Promise(resolve => {
         recorder.onstop = () => {
+          if (silent) silent.stop();
           const blob = new Blob(chunks, { type: fmt.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
@@ -2798,24 +2838,56 @@
       session.motionFrames.forEach(arr => (arr || []).forEach(src => getCachedImage(src)));
       await new Promise(r => setTimeout(r, 250));
 
-      // Timeline: 0 to 3s = the motion (1.5s before + 1.5s after shutter), 3s to 5s = hold on the final still strip
+      // Final still strip (used for the 3s to 5s hold) is rendered once
+      renderCompositeStrip(cvB, session.photos, true, true);
+      const stillStrip = document.createElement('canvas'); stillStrip.width = W; stillStrip.height = H;
+      stillStrip.getContext('2d', { alpha: false }).drawImage(cvB, 0, 0);
+
+      // Timeline: 0 to 3s = the motion (1.5s before + 1.5s after shutter), crossfaded between the 10 fps source frames
+      // so it plays smoothly at 30 fps; 3s to 5s = hold on the final still strip.
       recorder.start();
       const t0 = performance.now();
+      let n = 0;
       while (true) {
         const elapsed = performance.now() - t0;
         if (elapsed >= LIVE_VIDEO_MS) break;
-        const slice = [];
-        for (let s = 0; s < getPhotoCount(); s++) {
-          const burst = session.motionFrames[s];
-          if (elapsed < motionMs && burst && burst.length) {
-            slice[s] = burst[Math.min(burst.length - 1, Math.floor(elapsed / frameMs))];
-          } else {
-            slice[s] = session.photos[s];
+
+        if (elapsed >= motionMs) {
+          outCtx.drawImage(stillStrip, 0, 0);
+        } else {
+          const pos = elapsed / frameMs;
+          const i0 = Math.floor(pos);
+          const frac = pos - i0;
+          const sliceA = [], sliceB = [];
+          for (let s = 0; s < photoCount; s++) {
+            const burst = session.motionFrames[s];
+            if (burst && burst.length) {
+              sliceA[s] = burst[Math.min(burst.length - 1, i0)];
+              // the last motion frame blends into the final still so there is no jump at 3s
+              sliceB[s] = (i0 + 1 >= burst.length) ? session.photos[s] : burst[i0 + 1];
+            } else {
+              sliceA[s] = sliceB[s] = session.photos[s];
+            }
+          }
+          renderCompositeStrip(cvA, sliceA, true, true);
+          outCtx.globalAlpha = 1;
+          outCtx.drawImage(cvA, 0, 0);
+          if (frac > 0.02) {
+            renderCompositeStrip(cvB, sliceB, true, true);
+            outCtx.globalAlpha = frac;
+            outCtx.drawImage(cvB, 0, 0);
+            outCtx.globalAlpha = 1;
           }
         }
-        renderCompositeStrip(canvas, slice, true, true);
-        await new Promise(r => setTimeout(r, 50));
+
+        // Pace to 30 fps against the clock so timing doesn't drift
+        n++;
+        const wait = t0 + n * frameInterval - performance.now();
+        await new Promise(r => setTimeout(r, Math.max(0, wait)));
       }
+      outCtx.globalAlpha = 1;
+      outCtx.drawImage(stillStrip, 0, 0);
+      await new Promise(r => setTimeout(r, frameInterval * 2));  // let the last frame be captured
       recorder.stop();
       await done;
     }
