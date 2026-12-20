@@ -1,5 +1,5 @@
 // Heartlingz Photobooth service worker (v5): runs the whole booth with no internet.
-const VERSION = 'heartlingz-v5-live3s';
+const VERSION = 'heartlingz-v5-live3s-30fps';
 const SHELL = ['./', './index.html'];
 const EXTRA = ['./manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 // Optional local copies of libraries (drop files into /vendor to bundle them; missing files are simply skipped)
