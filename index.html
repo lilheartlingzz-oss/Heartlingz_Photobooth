@@ -794,6 +794,14 @@
           🖨️ Print my photos
         </button>
 
+        <div>
+          <div style="font-size:12px; font-weight:700; margin-bottom:6px;">Save as (photo and live)</div>
+          <div class="toggle-pill-bar">
+            <button class="toggle-pill-btn active" id="layoutSingleBtn" onclick="setSaveLayout('single')">Single strip</button>
+            <button class="toggle-pill-btn" id="layoutDoubleBtn" onclick="setSaveLayout('double')">Double (1200×1800)</button>
+          </div>
+        </div>
+
         <button class="btn-gold" onclick="downloadStillPng()" style="width:100%;">
           ⬇️ Download Photostrip (PNG)
         </button>
@@ -2751,28 +2759,56 @@
       }
     }
 
+    // Single = one strip. Double = 1200×1800 sheet with the same strip twice and a thin cut line.
+    let saveLayout = 'single';
+    function setSaveLayout(v) {
+      saveLayout = v;
+      document.getElementById('layoutSingleBtn').classList.toggle('active', v === 'single');
+      document.getElementById('layoutDoubleBtn').classList.toggle('active', v === 'double');
+    }
+    function drawDouble(ctx, strip) {
+      ctx.drawImage(strip, 0, 0, 600, 1800);
+      ctx.drawImage(strip, 600, 0, 600, 1800);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillRect(599, 0, 2, 1800);
+    }
+    function makeSheet(strip) {
+      const c = document.createElement('canvas'); c.width = 1200; c.height = 1800;
+      drawDouble(c.getContext('2d'), strip);
+      return c;
+    }
+    async function savedSheet(blob) {
+      const img = await createImageBitmap(blob);
+      const c = makeSheet(img); img.close();
+      return c;
+    }
+
     function downloadStillPng() {
       const canvas = document.createElement('canvas');
       canvas.width = 600;
       canvas.height = 1800;
       renderCompositeStrip(canvas, session.photos, true, true);
       const a = document.createElement('a');
-      a.download = `${session.id}-Photostrip.png`;
-      a.href = canvas.toDataURL('image/png');
+      const double = saveLayout === 'double';
+      a.download = `${session.id}-Photostrip${double ? '-2x' : ''}.png`;
+      a.href = (double ? makeSheet(canvas) : canvas).toDataURL('image/png');
       a.click();
     }
 
     // Pick the best video format this device can record: MP4 (H.264 + AAC) first, WebM only as a last resort.
     // Each format is tried WITH an audio codec first so the file can carry a silent audio track.
-    function pickVideoFormat() {
+    function pickVideoFormat(large) {
       const tries = [
+        // 1200×1800 is above H.264 level 4.0, so the double sheet asks for level 5.0 first
+        ...(large ? [['video/mp4;codecs=avc1.640032,mp4a.40.2', 'mp4', true], ['video/mp4;codecs=avc1.640032', 'mp4', false]] : []),
         ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'mp4', true], ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'mp4', true],
         ['video/mp4;codecs=avc1.640028', 'mp4', false], ['video/mp4;codecs=avc1.42E01E', 'mp4', false],
         ['video/mp4;codecs=avc1', 'mp4', false], ['video/mp4', 'mp4', false],
         ['video/webm;codecs=vp9,opus', 'webm', true], ['video/webm;codecs=vp9', 'webm', false], ['video/webm', 'webm', false]
       ];
       if (!window.MediaRecorder) return null;
-      for (const [mime, ext, audio] of tries) { if (MediaRecorder.isTypeSupported(mime)) return { mime, ext, audio }; }
+      const usable = large ? tries.filter(t => !/640028|42E01E/.test(t[0])) : tries;
+      for (const [mime, ext, audio] of usable) { if (MediaRecorder.isTypeSupported(mime)) return { mime, ext, audio }; }
       return null;
     }
 
@@ -2989,12 +3025,13 @@
     const LIVE_VIDEO_BITRATE = 7000000;     // ~7 Mbps (target range 6 to 8 Mbps)
 
     async function downloadLivePhotostrip() {
-      const fmt = pickVideoFormat();
+      const double = saveLayout === 'double';
+      const fmt = pickVideoFormat(double);
       if (!fmt) { showToast('This browser cannot record video. Update Chrome.'); return; }
       showToast(fmt.ext === 'mp4' ? 'Rendering 5-second Live Photostrip (MP4)...' : 'Rendering 5-second Live Photostrip...');
-      const W = 640, H = 1920;      // same size as the reference video (was 432x1296)
+      const W = double ? 600 : 640, H = double ? 1800 : 1920;   // size of one strip
       const canvas = document.createElement('canvas');
-      canvas.width = W;
+      canvas.width = double ? 1200 : W;
       canvas.height = H;
       // Opaque canvas: no alpha channel, so the encoder gets plain 8-bit yuv420p
       const outCtx = canvas.getContext('2d', { alpha: false });
@@ -3022,6 +3059,11 @@
       const chunks = [];
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
+      // Puts one rendered strip on the video frame: once for single, side by side for double
+      const stripOut = document.createElement('canvas'); stripOut.width = W; stripOut.height = H;
+      const stripCtx = stripOut.getContext('2d', { alpha: false });
+      const present = () => { if (double) drawDouble(outCtx, stripOut); else outCtx.drawImage(stripOut, 0, 0); };
+
       const done = new Promise(resolve => {
         recorder.onstop = async () => {
           if (silent) silent.stop();
@@ -3031,7 +3073,8 @@
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `${session.id}-Live-Photostrip.${fmt.ext}`;
+          if (!blob.size) { showToast('This tablet could not record that size. Try Single strip.'); resolve(); return; }
+          a.download = `${session.id}-Live-Photostrip${double ? '-2x' : ''}.${fmt.ext}`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(url), 10000);
           showToast(fmt.ext === 'mp4' ? 'Live Photostrip (MP4, 5s) downloaded!' : 'Downloaded as WebM: this browser cannot make MP4');
@@ -3058,7 +3101,7 @@
         if (elapsed >= LIVE_VIDEO_MS) break;
 
         if (elapsed >= motionMs) {
-          outCtx.drawImage(stillStrip, 0, 0);
+          stripCtx.drawImage(stillStrip, 0, 0);
         } else {
           const pos = elapsed / frameMs;
           const i0 = Math.floor(pos);
@@ -3078,22 +3121,25 @@
             else { stripFor(i0, cacheA.cv); cacheA.k = i0; }
           }
           if (cacheB.k !== i0 + 1) { stripFor(i0 + 1, cacheB.cv); cacheB.k = i0 + 1; }
-          outCtx.globalAlpha = 1;
-          outCtx.drawImage(cacheA.cv, 0, 0);
+          stripCtx.globalAlpha = 1;
+          stripCtx.drawImage(cacheA.cv, 0, 0);
           if (frac > 0.02) {
-            outCtx.globalAlpha = frac;
-            outCtx.drawImage(cacheB.cv, 0, 0);
-            outCtx.globalAlpha = 1;
+            stripCtx.globalAlpha = frac;
+            stripCtx.drawImage(cacheB.cv, 0, 0);
+            stripCtx.globalAlpha = 1;
           }
         }
+
+        present();
 
         // Pace to 30 fps against the clock so timing doesn't drift
         n++;
         const wait = t0 + n * frameInterval - performance.now();
         await new Promise(r => setTimeout(r, Math.max(0, wait)));
       }
-      outCtx.globalAlpha = 1;
-      outCtx.drawImage(stillStrip, 0, 0);
+      stripCtx.globalAlpha = 1;
+      stripCtx.drawImage(stillStrip, 0, 0);
+      present();
       await new Promise(r => setTimeout(r, frameInterval * 2));  // let the last frame be captured
       recorder.stop();
       await done;
@@ -3105,13 +3151,13 @@
       canvas.height = 1800;
       renderCompositeStrip(canvas, session.photos, true, true);
 
-      document.getElementById('printImageTarget').src = canvas.toDataURL('image/png');
+      const target = document.getElementById('printImageTarget');
+      target.onload = () => window.print();   // print only after the sheet has loaded
+      target.src = makeSheet(canvas).toDataURL('image/png');
       counters.prints++;
       if (settings.paperRemaining > 0) settings.paperRemaining--;
       localStorage.setItem('hlz_counters', JSON.stringify(counters));
       applySettingsToUI();
-
-      window.print();
     }
 
     function finishGuestSession() {
@@ -3558,6 +3604,7 @@
           <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:10px;" data-id="${escapeHtml(m.id)}">
             <button class="btn-secondary" style="padding:6px 10px; font-size:11px;" data-act="print">Reprint</button>
             <button class="btn-secondary" style="padding:6px 10px; font-size:11px;" data-act="save">Save</button>
+            <button class="btn-secondary" style="padding:6px 10px; font-size:11px;" data-act="save2">Save 2×</button>
             ${m.hasMotion ? '<button class="btn-gold" style="padding:6px 10px; font-size:11px;" data-act="live">▶ Live</button>' : ''}
             <button class="btn-secondary" style="padding:6px 10px; font-size:11px; color:#9E1B24;" data-act="del">Delete</button>
           </div>`;
@@ -3571,6 +3618,7 @@
       const act = b.dataset.act;
       if (act === 'print') reprintSavedItem(id);
       else if (act === 'save') downloadSavedItem(id);
+      else if (act === 'save2') downloadSavedItem(id, true);
       else if (act === 'live') playSavedLiveStrip(id);
       else if (act === 'del') deleteSavedItem(id);
     });
@@ -3578,19 +3626,19 @@
     async function reprintSavedItem(id) {
       const d = await keepGetData(id);
       if (!d) return;
-      const url = URL.createObjectURL(d.still);
       const img = document.getElementById('printImageTarget');
-      img.onload = () => { window.print(); setTimeout(() => URL.revokeObjectURL(url), 5000); };
-      img.src = url;
+      img.onload = () => window.print();
+      img.src = (await savedSheet(d.still)).toDataURL('image/png');
       counters.prints++;
       localStorage.setItem('hlz_counters', JSON.stringify(counters));
     }
-    async function downloadSavedItem(id) {
+    async function downloadSavedItem(id, double = false) {
       const d = await keepGetData(id);
       if (!d) return;
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(d.still);
-      a.download = `${id}-Photostrip.jpg`;
+      const file = double ? await canvasToBlob(await savedSheet(d.still), 'image/jpeg', 0.95) : d.still;
+      a.href = URL.createObjectURL(file);
+      a.download = `${id}-Photostrip${double ? '-2x' : ''}.jpg`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
