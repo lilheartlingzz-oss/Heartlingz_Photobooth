@@ -774,7 +774,7 @@
       <div class="final-preview-card">
         <div class="toggle-pill-bar">
           <button class="toggle-pill-btn active" id="viewStillBtn" onclick="setFinalPreviewMode('still')">Still Photostrip</button>
-          <button class="toggle-pill-btn" id="viewLiveBtn" onclick="setFinalPreviewMode('live')">✨ Live Photostrip (Loop)</button>
+          <button class="toggle-pill-btn" id="viewLiveBtn" onclick="setFinalPreviewMode('live')">✨ Live Photostrip (3s Motion)</button>
         </div>
 
         <canvas id="finalStripCanvas" width="320" height="960" style="width:230px; border-radius:16px; box-shadow:0 12px 30px rgba(44,11,18,0.14);"></canvas>
@@ -2052,15 +2052,11 @@
       return cv.toDataURL('image/jpeg', quality);
     }
 
-    // Live photo timing: only the 1.5s BEFORE the shutter is captured (10 fps = 15 frames).
-    // The exported video plays that 1.5s clip 3 times forward 3 times in a row (4.5s),
-    // then holds the final photo for 0.5s = 5s total.
+    // Live photo timing: 1.5s BEFORE the shutter + 1.5s AFTER = 3s of motion, sampled at 10 fps.
     const MOTION_PRE_MS = 1500;
+    const MOTION_POST_MS = 1500;
     const MOTION_STEP_MS = 100;          // 10 frames per second
-    const LIVE_PLAYS = 3;                // the clip plays forward 3 times
-    const LIVE_HOLD_MS = 500;            // final photo
-    // Length of one play of the clip. Single-image keepsakes use 1.5s; older 3s keepsakes keep their own length.
-    function liveClipMs(n, frameMs) { return n > 1 ? n * frameMs : MOTION_PRE_MS; }
+    const LIVE_VIDEO_MS = 5000;          // exported MP4 is always 5 seconds long
     // Old keepsakes saved with the previous ~9-frame burst keep their original slower playback speed.
     function motionFrameMs(maxFrames) { return maxFrames > 12 ? MOTION_STEP_MS : 240; }
 
@@ -2094,18 +2090,20 @@
 
       const stillShot = grabCurrentVideoFrame(0.92, true);
       session.photos[slotIndex] = stillShot;
+      session.motionFrames[slotIndex] = [stillShot];   // placeholder until the post-roll finishes
       getCachedImage(stillShot);
       renderStep2Slots();
       renderCompositeStrip(document.getElementById('step2PreviewCanvas'), session.photos, false);
 
-      // Motion is only the 1.5s BEFORE the shutter, so we stop sampling right away
+      // Keep recording for 1.5s after the shutter (LIVE MOTION pill stays on)
+      await new Promise(r => setTimeout(r, MOTION_POST_MS + MOTION_STEP_MS));
       clearInterval(sampler);
       recPill.classList.add('hidden');
 
-      // Build an evenly spaced 1.5s clip: 15 frames ending at the shutter
-      const frameCount = Math.round(MOTION_PRE_MS / MOTION_STEP_MS);
+      // Build an evenly spaced 3s clip: 15 frames before + 15 frames after the shutter
+      const frameCount = Math.round((MOTION_PRE_MS + MOTION_POST_MS) / MOTION_STEP_MS);
       const clip = [];
-      for (let k = 1; k <= frameCount; k++) {
+      for (let k = 0; k < frameCount; k++) {
         const target = shutterT - MOTION_PRE_MS + k * MOTION_STEP_MS;
         let best = samples[0], bestD = Infinity;
         for (const smp of samples) {
@@ -2742,16 +2740,13 @@
         liveFrameCursor = 0;
         const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
         liveAnimTimer = setInterval(() => {
-          // loop forward: 0..n-1, then start again
-          const period = Math.max(1, maxFrames);
-          const idx = liveFrameCursor;
           const frameSlice = [];
           for (let i = 0; i < getPhotoCount(); i++) {
             const burst = session.motionFrames[i];
-            frameSlice[i] = (burst && burst.length) ? burst[Math.min(burst.length - 1, idx)] : session.photos[i];
+            frameSlice[i] = (burst && burst.length) ? burst[liveFrameCursor % burst.length] : session.photos[i];
           }
           renderCompositeStrip(canvas, frameSlice, true, true);
-          liveFrameCursor = (liveFrameCursor + 1) % period;
+          liveFrameCursor = (liveFrameCursor + 1) % maxFrames;
         }, motionFrameMs(maxFrames));
       }
     }
@@ -3009,12 +3004,11 @@
       // Two scratch canvases used to blend neighbouring motion frames (10 fps source -> smooth 30 fps)
       const cvA = document.createElement('canvas'); cvA.width = W; cvA.height = H;
       const cvB = document.createElement('canvas'); cvB.width = W; cvB.height = H;
+      let cacheA = { k: -1, cv: cvA }, cacheB = { k: -1, cv: cvB };
 
       const maxFrames = Math.max(1, ...session.motionFrames.map(arr => arr ? arr.length : 1));
       const frameMs = motionFrameMs(maxFrames);
-      const clipMs = liveClipMs(maxFrames, frameMs);         // one play of the 1.5s clip
-      const motionMs = clipMs * LIVE_PLAYS;                  // 3 forward plays
-      const totalMs = motionMs + LIVE_HOLD_MS;               // + 0.5s final photo
+      const motionMs = maxFrames * frameMs;                 // 3s of real motion
       const frameInterval = 1000 / LIVE_VIDEO_FPS;
       const photoCount = getPhotoCount();
 
@@ -3049,53 +3043,46 @@
       session.motionFrames.forEach(arr => (arr || []).forEach(src => getCachedImage(src)));
       await new Promise(r => setTimeout(r, 250));
 
-      // Final still strip (used for the last 0.5s hold) is rendered once
+      // Final still strip (used for the 3s to 5s hold) is rendered once
       renderCompositeStrip(cvB, session.photos, true, true);
       const stillStrip = document.createElement('canvas'); stillStrip.width = W; stillStrip.height = H;
       stillStrip.getContext('2d', { alpha: false }).drawImage(cvB, 0, 0);
 
-      // Timeline: the 1.5s clip plays forward 3 times in a row (3 x 1.5s = 4.5s), crossfaded between the
-      // 10 fps source frames so it plays smoothly at 30 fps; then 0.5s hold on the final photo.
-      const slots = [{ k: -1, cv: cvA }, { k: -1, cv: cvB }];
-      const stripFor = (k, cv) => {
-        const slice = [];
-        for (let s = 0; s < photoCount; s++) {
-          const burst = session.motionFrames[s];
-          slice[s] = (burst && burst.length) ? burst[Math.min(burst.length - 1, k)] : session.photos[s];
-        }
-        renderCompositeStrip(cv, slice, true, true);
-      };
-      // Returns the slot holding strip k, rendering it into the slot not needed for `other` if missing
-      const getStrip = (k, other) => {
-        for (const c of slots) if (c.k === k) return c;
-        const c = slots[0].k === other ? slots[1] : slots[0];
-        stripFor(k, c.cv); c.k = k;
-        return c;
-      };
+      // Timeline: 0 to 3s = the motion (1.5s before + 1.5s after shutter), crossfaded between the 10 fps source frames
+      // so it plays smoothly at 30 fps; 3s to 5s = hold on the final still strip.
       recorder.start();
       const t0 = performance.now();
       let n = 0;
       while (true) {
         const elapsed = performance.now() - t0;
-        if (elapsed >= totalMs) break;
+        if (elapsed >= LIVE_VIDEO_MS) break;
 
         if (elapsed >= motionMs) {
-          outCtx.globalAlpha = 1;
           outCtx.drawImage(stillStrip, 0, 0);
         } else {
-          const play = Math.floor(elapsed / clipMs);
-          const u = (elapsed - play * clipMs) / clipMs;        // 0..1 through this play
-          const pos = u * Math.max(0, maxFrames - 1);         // continuous frame position 0..n-1
-          const i0 = Math.min(maxFrames - 1, Math.floor(pos));
-          const i1 = Math.min(maxFrames - 1, i0 + 1);
+          const pos = elapsed / frameMs;
+          const i0 = Math.floor(pos);
           const frac = pos - i0;
-          const A = getStrip(i0, i1);
-          const B = i1 !== i0 ? getStrip(i1, i0) : A;
+          // Strip for source-frame k (k >= maxFrames means the final still). Only two strips are kept in memory
+          // and each is rendered once per source frame, which keeps 30 fps smooth on a tablet.
+          const stripFor = (k, cv) => {
+            const slice = [];
+            for (let s = 0; s < photoCount; s++) {
+              const burst = session.motionFrames[s];
+              slice[s] = (burst && burst.length && k < maxFrames) ? burst[Math.min(burst.length - 1, k)] : session.photos[s];
+            }
+            renderCompositeStrip(cv, slice, true, true);
+          };
+          if (cacheA.k !== i0) {
+            if (cacheB.k === i0) { const t = cacheA; cacheA = cacheB; cacheB = t; }
+            else { stripFor(i0, cacheA.cv); cacheA.k = i0; }
+          }
+          if (cacheB.k !== i0 + 1) { stripFor(i0 + 1, cacheB.cv); cacheB.k = i0 + 1; }
           outCtx.globalAlpha = 1;
-          outCtx.drawImage(A.cv, 0, 0);
-          if (B !== A && frac > 0.02) {
+          outCtx.drawImage(cacheA.cv, 0, 0);
+          if (frac > 0.02) {
             outCtx.globalAlpha = frac;
-            outCtx.drawImage(B.cv, 0, 0);
+            outCtx.drawImage(cacheB.cv, 0, 0);
             outCtx.globalAlpha = 1;
           }
         }
